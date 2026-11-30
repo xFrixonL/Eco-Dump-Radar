@@ -17,3 +17,6 @@ bin/
 *.tfstate.*
 *.tfvars
 .env
+
+# Node.js
+node_modules/
