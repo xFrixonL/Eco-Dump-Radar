@@ -78,4 +78,24 @@ public class ReportPersistenceAdapter implements ReportRepositoryPort {
             throw new IllegalStateException("Failed to serialize REPORT_CREATED event payload", e);
         }
     }
+
+    @Override
+    public java.util.List<WasteReport> findAll() {
+        return reportRepository.findAll().stream()
+                .sorted((a, b) -> b.getCreatedAt().compareTo(a.getCreatedAt()))
+                .map(entity -> WasteReport.builder()
+                        .id(entity.getId())
+                        .reporterId(entity.getReporterId())
+                        .reporterEmail(entity.getReporterEmail())
+                        .latitude(entity.getLatitude())
+                        .longitude(entity.getLongitude())
+                        .addressReference(entity.getAddressReference())
+                        .description(entity.getDescription())
+                        .imageUrl(entity.getImageUrl())
+                        .severity(entity.getSeverity())
+                        .status(entity.getStatus())
+                        .createdAt(entity.getCreatedAt())
+                        .build())
+                .toList();
+    }
 }
