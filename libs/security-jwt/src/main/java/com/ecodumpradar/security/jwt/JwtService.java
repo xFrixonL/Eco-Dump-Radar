@@ -55,4 +55,8 @@ public class JwtService {
                 .getPayload();
         return claimsResolver.apply(claims);
     }
+
+    public String extractEmail(String token) {
+        return extractClaim(token, claims -> claims.get("email", String.class));
+    }
 }
