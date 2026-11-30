@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: edr_admin
       POSTGRES_PASSWORD: edr_secret_password
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infra/docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql

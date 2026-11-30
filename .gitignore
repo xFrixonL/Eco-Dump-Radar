@@ -1,6 +1,7 @@
 ﻿# Gradle & Java
 .gradle/
 build/
+bin/
 out/
 *.jar
 *.war
