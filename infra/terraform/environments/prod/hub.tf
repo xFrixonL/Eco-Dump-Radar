@@ -213,3 +213,28 @@ resource "aws_eip_association" "hub_eip_assoc" {
   instance_id   = aws_instance.hub_gateway_node.id
   allocation_id = aws_eip.hub_static_ip.id
 }
+
+# 7. Allow Spoke 1 Account to pull Docker images from Hub ECR repositories
+resource "aws_ecr_repository_policy" "allow_spoke1_pull" {
+  provider   = aws.hub
+  for_each   = aws_ecr_repository.services
+  repository = each.value.name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "AllowSpoke1Pull"
+        Effect = "Allow"
+        Principal = {
+          AWS = "arn:aws:iam::${data.aws_caller_identity.spoke1.account_id}:root"
+        }
+        Action = [
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:BatchGetImage",
+          "ecr:BatchCheckLayerAvailability"
+        ]
+      }
+    ]
+  })
+}
