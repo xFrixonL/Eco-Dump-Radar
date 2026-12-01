@@ -1,0 +1,86 @@
+name: CI Quality Gate (Unit, Functional, E2E & Load)
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev, qa, prod]
+
+jobs:
+  unit-and-functional-tests:
+    name: 1. Unit & Functional Tests + Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run Unit & Functional Tests and Package JARs
+        run: ./gradlew clean build
+
+      - name: Set up Node.js 20 for Frontend Verification
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build Frontend Bundle
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Upload Service JAR Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: service-jars
+          path: services/*/build/libs/*-SNAPSHOT.jar
+
+  e2e-and-load-tests:
+    name: 2. E2E & k6 Load Gate
+    needs: unit-and-functional-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Built JARs
+        uses: actions/download-artifact@v4
+        with:
+          name: service-jars
+          path: services
+
+      - name: Start Full Microservices Stack
+        run: docker compose -f docker-compose.ci.yml up -d --build
+
+      - name: Wait for API Gateway & Eureka Service Discovery
+        run: |
+          echo "Waiting for services to register with Eureka..."
+          sleep 35
+
+      - name: Run End-to-End (E2E) Test Suite
+        run: node tests/e2e/e2e-flow.mjs
+
+      - name: Install Grafana k6
+        run: |
+          sudo gpg -k
+          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update
+          sudo apt-get install k6
+
+      - name: Run k6 Load Test Suite
+        run: k6 run tests/load/k6-load-test.js
+
+      - name: Tear Down Stack
+        if: always()
+        run: docker compose -f docker-compose.ci.yml down -v
