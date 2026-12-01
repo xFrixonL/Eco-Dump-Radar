@@ -1,0 +1,17 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'eco-dump-radar'
+
+include(
+    'libs:common-dtos',
+    'libs:security-jwt',
+    'services:discovery-server',
+    'services:api-gateway',
+    'services:auth-user-service',
+    'services:report-command-service'
+)

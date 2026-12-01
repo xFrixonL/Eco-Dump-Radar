@@ -1,0 +1,74 @@
+{
+  "name": "EDR - User Welcome Onboarding",
+  "nodes": [
+    {
+      "parameters": {
+        "queue": "edr.user.registered.queue",
+        "options": {
+          "acknowledge": "executionFinishes",
+          "jsonParseBody": true
+        }
+      },
+      "id": "a1b2c3d4-1111-4000-8000-000000000001",
+      "name": "RabbitMQ User Registered Trigger",
+      "type": "n8n-nodes-base.rabbitmqTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "field-recipient",
+              "name": "recipientEmail",
+              "value": "={{ $json.email }}",
+              "type": "string"
+            },
+            {
+              "id": "field-subject",
+              "name": "notificationSubject",
+              "value": "Welcome to Eco-Dump Radar",
+              "type": "string"
+            },
+            {
+              "id": "field-body",
+              "name": "notificationMessage",
+              "value": "=Hello {{ $json.fullName }}, your account with role {{ $json.role }} has been activated on Eco-Dump Radar.",
+              "type": "string"
+            },
+            {
+              "id": "field-status",
+              "name": "dispatchStatus",
+              "value": "PROCESSED_BY_N8N",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-1111-4000-8000-000000000002",
+      "name": "Format Welcome Notification",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [500, 300]
+    }
+  ],
+  "connections": {
+    "RabbitMQ User Registered Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Welcome Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
