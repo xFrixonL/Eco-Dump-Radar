@@ -64,8 +64,20 @@ jobs:
 
       - name: Wait for API Gateway & Eureka Service Discovery
         run: |
-          echo "Waiting for services to register with Eureka..."
-          sleep 35
+          echo "Polling Eureka until AUTH-USER-SERVICE and REPORT-COMMAND-SERVICE are UP..."
+          for i in $(seq 1 30); do
+            APPS=$(curl -sf http://localhost:8761/eureka/apps || true)
+            if echo "$APPS" | grep -q "AUTH-USER-SERVICE" && echo "$APPS" | grep -q "REPORT-COMMAND-SERVICE"; then
+              echo "Both microservices registered in Eureka! Waiting 15s for Gateway route cache refresh..."
+              sleep 15
+              exit 0
+            fi
+            echo "Attempt $i/30: waiting for microservices to register..."
+            sleep 5
+          done
+          echo "Timeout waiting for Eureka registration"
+          docker compose -f docker-compose.ci.yml logs
+          exit 1
 
       - name: Run End-to-End (E2E) Test Suite
         run: node tests/e2e/e2e-flow.mjs
