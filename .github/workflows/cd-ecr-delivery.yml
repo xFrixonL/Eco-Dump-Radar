@@ -58,10 +58,11 @@ jobs:
       - name: Build, Tag & Push Service Images
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ENV_NAME: ${{ steps.env-config.outputs.env_name }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
           for SERVICE in discovery-server api-gateway auth-user-service report-command-service; do
-            REPO="edr-${SERVICE}"
+            REPO="${ENV_NAME}/edr-${SERVICE}"
             docker build -t "$ECR_REGISTRY/$REPO:$IMAGE_TAG" -t "$ECR_REGISTRY/$REPO:latest" "./services/$SERVICE"
             docker push "$ECR_REGISTRY/$REPO:$IMAGE_TAG"
             docker push "$ECR_REGISTRY/$REPO:latest"

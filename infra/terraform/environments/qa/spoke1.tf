@@ -130,3 +130,114 @@ resource "aws_ecs_cluster" "spoke1" {
     Environment = var.environment
   }
 }
+
+# 4. Security Group for Spoke 1 Workloads (Microservices, Postgres, RabbitMQ, n8n)
+resource "aws_security_group" "spoke1_workloads_sg" {
+  provider    = aws.spoke1
+  name        = "edr-${var.environment}-spoke1-workloads-sg"
+  description = "Allow internal traffic from Hub VPC and Spoke 1 VPC"
+  vpc_id      = aws_vpc.spoke1.id
+
+  ingress {
+    description = "All traffic from Hub VPC (API Gateway & Eureka)"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = [var.hub_vpc_cidr]
+  }
+
+  ingress {
+    description = "Internal Spoke 1 traffic"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = [var.spoke1_vpc_cidr]
+  }
+
+  ingress {
+    description = "SSH Access"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name = "edr-${var.environment}-spoke1-workloads-sg"
+  }
+}
+
+# 5. Ubuntu 22.04 AMI Lookup for Spoke 1 ASG Workers
+data "aws_ami" "ubuntu_spoke1" {
+  provider    = aws.spoke1
+  most_recent = true
+  owners      = ["099720109477"]
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*"]
+  }
+}
+
+# 6. Launch Template + Auto Scaling Group (ASG) for Spoke 1 Compute Nodes
+resource "aws_launch_template" "spoke1_worker_lt" {
+  provider      = aws.spoke1
+  name_prefix   = "edr-${var.environment}-spoke1-lt-"
+  image_id      = data.aws_ami.ubuntu_spoke1.id
+  instance_type = "t3.medium"
+  key_name      = var.spoke1_key_name
+
+  vpc_security_group_ids = [aws_security_group.spoke1_workloads_sg.id]
+
+  user_data = base64encode(<<-EOF
+              #!/bin/bash
+              apt-get update -y
+              apt-get install -y docker.io docker-compose-v2 awscli
+              systemctl enable docker
+              systemctl start docker
+              usermod -aG docker ubuntu
+              echo "ECS_CLUSTER=${aws_ecs_cluster.spoke1.name}" >> /etc/ecs/ecs.config
+              EOF
+  )
+
+  tag_specifications {
+    resource_type = "instance"
+    tags = {
+      Name        = "edr-${var.environment}-spoke1-asg-node"
+      Environment = var.environment
+    }
+  }
+}
+
+resource "aws_autoscaling_group" "spoke1_asg" {
+  provider            = aws.spoke1
+  name                = "edr-${var.environment}-spoke1-asg"
+  desired_capacity    = 1
+  min_size            = 1
+  max_size            = 2
+  vpc_zone_identifier = [aws_subnet.spoke1_a.id, aws_subnet.spoke1_b.id]
+
+  launch_template {
+    id      = aws_launch_template.spoke1_worker_lt.id
+    version = "$Latest"
+  }
+
+  tag {
+    key                 = "Name"
+    value               = "edr-${var.environment}-spoke1-asg-node"
+    propagate_at_launch = true
+  }
+
+  tag {
+    key                 = "Environment"
+    value               = var.environment
+    propagate_at_launch = true
+  }
+}
