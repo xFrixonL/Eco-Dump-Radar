@@ -5,17 +5,10 @@ services:
       POSTGRES_USER: edr_user
       POSTGRES_PASSWORD: edr_password
       POSTGRES_DB: postgres
-    command: >
-      sh -c "
-      docker-entrypoint.sh postgres &
-      PID=\$!;
-      until pg_isready -U edr_user -d postgres; do sleep 1; done;
-      psql -U edr_user -d postgres -tc \"SELECT 1 FROM pg_database WHERE datname = 'auth_user_db'\" | grep -q 1 || psql -U edr_user -d postgres -c \"CREATE DATABASE auth_user_db;\";
-      psql -U edr_user -d postgres -tc \"SELECT 1 FROM pg_database WHERE datname = 'report_command_db'\" | grep -q 1 || psql -U edr_user -d postgres -c \"CREATE DATABASE report_command_db;\";
-      wait \$PID
-      "
+    volumes:
+      - ./infra/docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U edr_user -d auth_user_db && pg_isready -U edr_user -d report_command_db"]
+      test: ["CMD-SHELL", "pg_isready -U edr_user -d auth_db && pg_isready -U edr_user -d report_command_db"]
       interval: 5s
       timeout: 5s
       retries: 15
@@ -54,7 +47,7 @@ services:
   auth-user-service:
     build: ./services/auth-user-service
     command:
-      - "--spring.datasource.url=jdbc:postgresql://postgres:5432/auth_user_db"
+      - "--spring.datasource.url=jdbc:postgresql://postgres:5432/auth_db"
       - "--spring.datasource.username=edr_user"
       - "--spring.datasource.password=edr_password"
       - "--spring.rabbitmq.host=rabbitmq"
