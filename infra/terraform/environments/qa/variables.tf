@@ -21,3 +21,15 @@ variable "spoke1_vpc_cidr" {
   type        = string
   default     = "10.1.0.0/16"
 }
+
+variable "hub_key_name" {
+  description = "EC2 Key Pair name in Hub account"
+  type        = string
+  default     = "edr-qa-hub-key"
+}
+
+variable "spoke1_key_name" {
+  description = "EC2 Key Pair name in Spoke 1 account"
+  type        = string
+  default     = "edr-qa-spoke1-key"
+}

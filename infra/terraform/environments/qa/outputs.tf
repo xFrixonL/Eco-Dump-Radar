@@ -17,3 +17,12 @@ output "ecr_repository_urls" {
 output "spoke1_ecs_cluster_name" {
   value = aws_ecs_cluster.spoke1.name
 }
+
+output "hub_static_public_ip" {
+  description = "Static Elastic IP for Cloudflare DNS A-record"
+  value       = aws_eip.hub_static_ip.public_ip
+}
+
+output "spoke1_asg_name" {
+  value = aws_autoscaling_group.spoke1_asg.name
+}
