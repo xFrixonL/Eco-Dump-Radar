@@ -31,7 +31,7 @@ jobs:
       - name: Resolve Target Environment Credentials
         id: env-config
         run: |
-          if [ "${{ github.ref_name }}" == "main" ]; then
+          if [ "${{ github.ref_name }}" == "prod" ]; then
             echo "env_name=prod" >> $GITHUB_OUTPUT
             echo "aws_key=${{ secrets.AWS_PROD_ACCESS_KEY_ID }}" >> $GITHUB_OUTPUT
             echo "aws_secret=${{ secrets.AWS_PROD_SECRET_ACCESS_KEY }}" >> $GITHUB_OUTPUT

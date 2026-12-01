@@ -20,3 +20,6 @@ bin/
 
 # Node.js
 node_modules/
+
+# Allow Gradle Wrapper JAR for CI runners
+!gradle/wrapper/gradle-wrapper.jar
