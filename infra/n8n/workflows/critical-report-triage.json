@@ -1,0 +1,144 @@
+{
+  "name": "EDR - Critical Waste Report Triage",
+  "nodes": [
+    {
+      "parameters": {
+        "queue": "edr.report.created.queue",
+        "options": {
+          "acknowledge": "executionFinishes",
+          "jsonParseBody": true
+        }
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000001",
+      "name": "RabbitMQ Report Created Trigger",
+      "type": "n8n-nodes-base.rabbitmqTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-critical",
+              "leftValue": "={{ $json.severity }}",
+              "rightValue": "CRITICAL",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-high",
+              "leftValue": "={{ $json.severity }}",
+              "rightValue": "HIGH",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000002",
+      "name": "Is High or Critical Severity",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "alert-level",
+              "name": "alertPriority",
+              "value": "IMMEDIATE_MUNICIPAL_DISPATCH",
+              "type": "string"
+            },
+            {
+              "id": "alert-summary",
+              "name": "alertSummary",
+              "value": "=[URGENT {{ $json.severity }}] Report {{ $json.reportId }} at {{ $json.addressReference }} ({{ $json.latitude }}, {{ $json.longitude }}): {{ $json.description }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000003",
+      "name": "Prepare Urgent Municipal Alert",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [760, 200]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "std-level",
+              "name": "alertPriority",
+              "value": "STANDARD_QUEUE",
+              "type": "string"
+            },
+            {
+              "id": "std-summary",
+              "name": "alertSummary",
+              "value": "=[STANDARD {{ $json.severity }}] Report {{ $json.reportId }} queued for routine inspection at {{ $json.addressReference }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000004",
+      "name": "Log Standard Report Event",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [760, 420]
+    }
+  ],
+  "connections": {
+    "RabbitMQ Report Created Trigger": {
+      "main": [
+        [
+          {
+            "node": "Is High or Critical Severity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is High or Critical Severity": {
+      "main": [
+        [
+          {
+            "node": "Prepare Urgent Municipal Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Standard Report Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

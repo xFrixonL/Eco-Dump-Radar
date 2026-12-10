@@ -1,0 +1,184 @@
+name: CD Image Delivery & Auto-Deploy (QA & Prod)
+
+on:
+  push:
+    branches:
+      - qa
+      - prod
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  build-push-and-deploy:
+    name: Build, Push ECR & Deploy to EC2 Hub/Spoke1
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Build Microservice JARs
+        run: |
+          chmod +x gradlew
+          ./gradlew clean bootJar
+
+      - name: Set up Node.js 20 & Build Frontend Bundle
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build Frontend Production Bundle
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: /api/v1
+        run: |
+          npm ci
+          npm run build
+
+      - name: Resolve Environment Configuration
+        id: env-config
+        run: |
+          if [ "${{ github.ref_name }}" == "prod" ]; then
+            echo "env_name=prod" >> $GITHUB_OUTPUT
+            echo "hub_ip=100.63.157.197" >> $GITHUB_OUTPUT
+            echo "hub_key=${{ secrets.AWS_PROD_ACCESS_KEY_ID }}" >> $GITHUB_OUTPUT
+            echo "hub_secret=${{ secrets.AWS_PROD_SECRET_ACCESS_KEY }}" >> $GITHUB_OUTPUT
+            echo "hub_token=${{ secrets.AWS_PROD_SESSION_TOKEN }}" >> $GITHUB_OUTPUT
+            echo "spoke1_key=${{ secrets.AWS_PROD_SPOKE1_ACCESS_KEY_ID }}" >> $GITHUB_OUTPUT
+            echo "spoke1_secret=${{ secrets.AWS_PROD_SPOKE1_SECRET_ACCESS_KEY }}" >> $GITHUB_OUTPUT
+            echo "spoke1_token=${{ secrets.AWS_PROD_SPOKE1_SESSION_TOKEN }}" >> $GITHUB_OUTPUT
+          else
+            echo "env_name=qa" >> $GITHUB_OUTPUT
+            echo "hub_ip=52.202.45.36" >> $GITHUB_OUTPUT
+            echo "hub_key=${{ secrets.AWS_QA_ACCESS_KEY_ID }}" >> $GITHUB_OUTPUT
+            echo "hub_secret=${{ secrets.AWS_QA_SECRET_ACCESS_KEY }}" >> $GITHUB_OUTPUT
+            echo "hub_token=${{ secrets.AWS_QA_SESSION_TOKEN }}" >> $GITHUB_OUTPUT
+            echo "spoke1_key=${{ secrets.AWS_QA_SPOKE1_ACCESS_KEY_ID }}" >> $GITHUB_OUTPUT
+            echo "spoke1_secret=${{ secrets.AWS_QA_SPOKE1_SECRET_ACCESS_KEY }}" >> $GITHUB_OUTPUT
+            echo "spoke1_token=${{ secrets.AWS_QA_SPOKE1_SESSION_TOKEN }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Configure Hub AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ steps.env-config.outputs.hub_key }}
+          aws-secret-access-key: ${{ steps.env-config.outputs.hub_secret }}
+          aws-session-token: ${{ steps.env-config.outputs.hub_token }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR (Hub)
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, Tag & Push Service Images to ECR
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ENV_NAME: ${{ steps.env-config.outputs.env_name }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          for SERVICE in discovery-server api-gateway auth-user-service report-command-service; do
+            REPO="${ENV_NAME}/edr-${SERVICE}"
+            docker build -t "$ECR_REGISTRY/$REPO:$IMAGE_TAG" -t "$ECR_REGISTRY/$REPO:latest" "./services/$SERVICE"
+            docker push "$ECR_REGISTRY/$REPO:$IMAGE_TAG"
+            docker push "$ECR_REGISTRY/$REPO:latest"
+          done
+
+      - name: Discover Hub Private IP & Spoke 1 ASG Instance IPs
+        id: discover-ips
+        run: |
+          ENV_NAME="${{ steps.env-config.outputs.env_name }}"
+          HUB_PRIVATE_IP=$(aws ec2 describe-instances \
+            --filters "Name=tag:Name,Values=edr-${ENV_NAME}-hub-gateway-node" "Name=instance-state-name,Values=running" \
+            --query "Reservations[0].Instances[0].PrivateIpAddress" --output text)
+          echo "hub_private_ip=$HUB_PRIVATE_IP" >> $GITHUB_OUTPUT
+
+          SPOKE1_JSON=$(AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.spoke1_key }}" \
+            AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.spoke1_secret }}" \
+            AWS_SESSION_TOKEN="${{ steps.env-config.outputs.spoke1_token }}" \
+            aws ec2 describe-instances \
+            --filters "Name=tag:Name,Values=edr-${ENV_NAME}-spoke1-asg-node" "Name=instance-state-name,Values=running" \
+            --query "Reservations[0].Instances[0].[PublicIpAddress,PrivateIpAddress]" --output text)
+
+          SPOKE1_PUBLIC_IP=$(echo "$SPOKE1_JSON" | awk '{print $1}')
+          SPOKE1_PRIVATE_IP=$(echo "$SPOKE1_JSON" | awk '{print $2}')
+          echo "spoke1_public_ip=$SPOKE1_PUBLIC_IP" >> $GITHUB_OUTPUT
+          echo "spoke1_private_ip=$SPOKE1_PRIVATE_IP" >> $GITHUB_OUTPUT
+
+      - name: Prepare Deployment Bundle
+        run: |
+          mkdir -p deploy-bundle/frontend-dist
+          cp infra/deploy/nginx.conf deploy-bundle/
+          cp infra/deploy/docker-compose.hub.yml deploy-bundle/
+          cp infra/deploy/docker-compose.spoke1.yml deploy-bundle/
+          cp infra/docker/postgres/init-databases.sql deploy-bundle/
+          cp -r frontend/dist/* deploy-bundle/frontend-dist/
+
+      - name: Upload Bundle to Hub EC2
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ steps.env-config.outputs.hub_ip }}
+          username: ubuntu
+          key: ${{ github.ref_name == 'prod' && secrets.AWS_PROD_HUB_SSH_KEY || secrets.AWS_QA_HUB_SSH_KEY }}
+          source: "deploy-bundle/*"
+          target: "/home/ubuntu/edr-app"
+          strip_components: 1
+
+      - name: Deploy Stack on Hub EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ steps.env-config.outputs.hub_ip }}
+          username: ubuntu
+          key: ${{ github.ref_name == 'prod' && secrets.AWS_PROD_HUB_SSH_KEY || secrets.AWS_QA_HUB_SSH_KEY }}
+          script: |
+            cd /home/ubuntu/edr-app
+            cat <<EOF > .env
+            ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
+            ENV_NAME=${{ steps.env-config.outputs.env_name }}
+            EOF
+            export AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.hub_key }}"
+            export AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.hub_secret }}"
+            export AWS_SESSION_TOKEN="${{ steps.env-config.outputs.hub_token }}"
+            export AWS_DEFAULT_REGION="us-east-1"
+            aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin ${{ steps.login-ecr.outputs.registry }}
+            docker compose -f docker-compose.hub.yml pull
+            docker compose -f docker-compose.hub.yml up -d --remove-orphans
+
+      - name: Upload Bundle to Spoke 1 EC2 (ASG)
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ steps.discover-ips.outputs.spoke1_public_ip }}
+          username: ubuntu
+          key: ${{ github.ref_name == 'prod' && secrets.AWS_PROD_SPOKE1_SSH_KEY || secrets.AWS_QA_SPOKE1_SSH_KEY }}
+          source: "deploy-bundle/*"
+          target: "/home/ubuntu/edr-app"
+          strip_components: 1
+
+      - name: Deploy Stack on Spoke 1 EC2 (ASG)
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ steps.discover-ips.outputs.spoke1_public_ip }}
+          username: ubuntu
+          key: ${{ github.ref_name == 'prod' && secrets.AWS_PROD_SPOKE1_SSH_KEY || secrets.AWS_QA_SPOKE1_SSH_KEY }}
+          script: |
+            cd /home/ubuntu/edr-app
+            cat <<EOF > .env
+            ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
+            ENV_NAME=${{ steps.env-config.outputs.env_name }}
+            HUB_PRIVATE_IP=${{ steps.discover-ips.outputs.hub_private_ip }}
+            SPOKE1_PRIVATE_IP=${{ steps.discover-ips.outputs.spoke1_private_ip }}
+            EOF
+            export AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.spoke1_key }}"
+            export AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.spoke1_secret }}"
+            export AWS_SESSION_TOKEN="${{ steps.env-config.outputs.spoke1_token }}"
+            export AWS_DEFAULT_REGION="us-east-1"
+            aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin ${{ steps.login-ecr.outputs.registry }}
+            docker compose -f docker-compose.spoke1.yml pull
+            docker compose -f docker-compose.spoke1.yml up -d --remove-orphans
