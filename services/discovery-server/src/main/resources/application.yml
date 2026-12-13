@@ -8,6 +8,36 @@ spring:
     virtual:
       enabled: true
 
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [${spring.application.name:},%X{trace_id:-},%X{span_id:-}] %logger{36} - %msg%n"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    prometheus:
+      enabled: true
+  tracing:
+    sampling:
+      probability: 1.0
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  otlp:
+    metrics:
+      export:
+        url: "${OTEL_EXPORTER_OTLP_ENDPOINT:http://otel-collector:4318}/v1/metrics"
+        step: 30s
+
+sentry:
+  dsn: "${SENTRY_DSN:}"
+  traces-sample-rate: 1.0
+  send-default-pii: false
+
 eureka:
   instance:
     hostname: localhost
