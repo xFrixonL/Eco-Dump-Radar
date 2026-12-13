@@ -1,6 +1,6 @@
-package com.ecodumpradar.auth.model;
+package com.ecodumpradar.security;
 
-public enum Role {
+public enum SystemRole {
     CITIZEN,
     MUNICIPAL_ADMIN,
     FIELD_OPERATOR,
