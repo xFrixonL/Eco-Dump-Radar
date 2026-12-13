@@ -4,17 +4,20 @@ import com.ecodumpradar.auth.config.RabbitMqConfig;
 import com.ecodumpradar.auth.dto.AuthResponse;
 import com.ecodumpradar.auth.dto.LoginRequest;
 import com.ecodumpradar.auth.dto.RegisterRequest;
-import com.ecodumpradar.auth.model.Role;
 import com.ecodumpradar.auth.model.UserAccount;
 import com.ecodumpradar.auth.repository.UserAccountRepository;
 import com.ecodumpradar.auth.service.AuthService;
+import com.ecodumpradar.common.event.UserRegisteredEvent;
+import com.ecodumpradar.security.SystemRole;
 import com.ecodumpradar.security.jwt.JwtService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.slf4j.MDC;
 
 import java.time.Instant;
 import java.util.Map;
@@ -32,11 +35,17 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public AuthResponse register(RegisterRequest request) {
+        return register(request, null);
+    }
+
+    @Override
+    @Transactional
+    public AuthResponse register(RegisterRequest request, String authorizationHeader) {
         if (userRepository.existsByEmail(request.email())) {
             throw new IllegalArgumentException("Email is already registered: " + request.email());
         }
 
-        Role assignedRole = request.role() != null ? request.role() : Role.CITIZEN;
+        SystemRole assignedRole = determineAssignedRole(request.role(), authorizationHeader);
 
         UserAccount user = UserAccount.builder()
                 .fullName(request.fullName())
@@ -49,13 +58,13 @@ public class AuthServiceImpl implements AuthService {
 
         String token = buildUserToken(savedUser);
 
-        Map<String, Object> eventPayload = Map.of(
-                "eventType", "USER_REGISTERED",
-                "userId", savedUser.getId().toString(),
-                "fullName", savedUser.getFullName(),
-                "email", savedUser.getEmail(),
-                "role", savedUser.getRole().name(),
-                "occurredAt", Instant.now().toString()
+        UserRegisteredEvent eventPayload = new UserRegisteredEvent(
+                savedUser.getId(),
+                savedUser.getFullName(),
+                savedUser.getEmail(),
+                savedUser.getRole().name(),
+                MDC.get("trace_id"),
+                Instant.now()
         );
 
         rabbitTemplate.convertAndSend(
@@ -103,11 +112,29 @@ public class AuthServiceImpl implements AuthService {
     private String buildUserToken(UserAccount user) {
         return jwtService.generateToken(
                 user.getId().toString(),
+                java.util.List.of(user.getRole()),
                 Map.of(
                         "email", user.getEmail(),
-                        "role", user.getRole().name(),
                         "fullName", user.getFullName()
                 )
         );
+    }
+
+    private SystemRole determineAssignedRole(SystemRole requestedRole, String authorizationHeader) {
+        SystemRole assignedRole = requestedRole == null ? SystemRole.CITIZEN : requestedRole;
+        if (assignedRole == SystemRole.CITIZEN) {
+            return assignedRole;
+        }
+
+        String token;
+        try {
+            token = jwtService.extractTokenFromAuthorizationHeader(authorizationHeader);
+        } catch (IllegalArgumentException exception) {
+            throw new AccessDeniedException("Only SUPER_ADMIN can assign elevated system roles", exception);
+        }
+        if (!jwtService.isTokenValid(token) || !jwtService.hasRole(token, SystemRole.SUPER_ADMIN)) {
+            throw new AccessDeniedException("Only SUPER_ADMIN can assign elevated system roles");
+        }
+        return assignedRole;
     }
 }
