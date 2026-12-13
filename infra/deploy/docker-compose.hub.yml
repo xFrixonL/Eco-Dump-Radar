@@ -1,10 +1,40 @@
 services:
+  grafana-lgtm:
+    image: grafana/otel-lgtm:0.8.2
+    container_name: edr-grafana-lgtm
+    restart: always
+    environment:
+      ENABLE_LOGS_GRAFANA: "true"
+    ports:
+      - "3001:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      start_period: 60s
+      interval: 15s
+      timeout: 10s
+      retries: 8
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    container_name: edr-otel-collector
+    restart: always
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+    volumes:
+      - ../observability/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      - grafana-lgtm
+
   discovery-server:
     image: ${ECR_REGISTRY}/${ENV_NAME}/edr-discovery-server:latest
     container_name: edr-discovery-server
     restart: always
     ports:
       - "8761:8761"
+    environment:
+      SENTRY_DSN: "${SENTRY_DSN:-}"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8761/actuator/health || exit 1"]
       interval: 10s
@@ -19,6 +49,7 @@ services:
       - "9000:9000"
     environment:
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://discovery-server:8761/eureka/
+      SENTRY_DSN: "${SENTRY_DSN:-}"
     depends_on:
       discovery-server:
         condition: service_healthy

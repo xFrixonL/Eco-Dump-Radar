@@ -46,6 +46,14 @@ services:
 
   auth-user-service:
     build: ./services/auth-user-service
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/auth_db"
+      SPRING_DATASOURCE_USERNAME: "edr_user"
+      SPRING_DATASOURCE_PASSWORD: "edr_password"
+      SPRING_RABBITMQ_HOST: "rabbitmq"
+      SPRING_RABBITMQ_USERNAME: "edr_rabbit"
+      SPRING_RABBITMQ_PASSWORD: "edr_rabbit_pass"
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "http://discovery-server:8761/eureka/"
     command:
       - "--spring.datasource.url=jdbc:postgresql://postgres:5432/auth_db"
       - "--spring.datasource.username=edr_user"
@@ -64,6 +72,14 @@ services:
 
   report-command-service:
     build: ./services/report-command-service
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/report_command_db"
+      SPRING_DATASOURCE_USERNAME: "edr_user"
+      SPRING_DATASOURCE_PASSWORD: "edr_password"
+      SPRING_RABBITMQ_HOST: "rabbitmq"
+      SPRING_RABBITMQ_USERNAME: "edr_rabbit"
+      SPRING_RABBITMQ_PASSWORD: "edr_rabbit_pass"
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "http://discovery-server:8761/eureka/"
     command:
       - "--spring.datasource.url=jdbc:postgresql://postgres:5432/report_command_db"
       - "--spring.datasource.username=edr_user"
