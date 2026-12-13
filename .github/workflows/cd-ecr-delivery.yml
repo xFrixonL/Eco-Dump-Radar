@@ -131,6 +131,28 @@ jobs:
           target: "/home/ubuntu/edr-app"
           strip_components: 1
 
+      - name: Prepare Observability Directory on Hub EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ steps.env-config.outputs.hub_ip }}
+          username: ubuntu
+          key: ${{ github.ref_name == 'prod' && secrets.AWS_PROD_HUB_SSH_KEY || secrets.AWS_QA_HUB_SSH_KEY }}
+          script: |
+            mkdir -p /home/ubuntu/observability
+            if [ -d /home/ubuntu/observability/otel-collector-config.yaml ]; then
+              rm -rf -- /home/ubuntu/observability/otel-collector-config.yaml
+            fi
+
+      - name: Upload OpenTelemetry Collector Configuration to Hub EC2
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ steps.env-config.outputs.hub_ip }}
+          username: ubuntu
+          key: ${{ github.ref_name == 'prod' && secrets.AWS_PROD_HUB_SSH_KEY || secrets.AWS_QA_HUB_SSH_KEY }}
+          source: "infra/observability/otel-collector-config.yaml"
+          target: "/home/ubuntu/observability"
+          strip_components: 2
+
       - name: Deploy Stack on Hub EC2
         uses: appleboy/ssh-action@v1.0.3
         with:
