@@ -140,8 +140,9 @@ jobs:
           script: |
             mkdir -p /home/ubuntu/observability
             if [ -d /home/ubuntu/observability/otel-collector-config.yaml ]; then
-              rm -rf -- /home/ubuntu/observability/otel-collector-config.yaml
+              sudo rm -rf -- /home/ubuntu/observability/otel-collector-config.yaml
             fi
+            sudo chown -R ubuntu:ubuntu /home/ubuntu/observability
 
       - name: Upload OpenTelemetry Collector Configuration to Hub EC2
         uses: appleboy/scp-action@v0.1.7
