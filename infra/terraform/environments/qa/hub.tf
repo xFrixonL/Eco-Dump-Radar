@@ -105,6 +105,22 @@ resource "aws_security_group" "hub_core_sg" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
+  ingress {
+    description = "HTTP from Cloudflare and public clients"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "HTTPS from Cloudflare"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
   egress {
     from_port   = 0
     to_port     = 0
@@ -143,22 +159,6 @@ resource "aws_ecr_repository" "services" {
     Environment = var.environment
   }
 }
-
-# Update hub_core_sg ingress rules to also allow HTTP (80) and HTTPS (443) from Cloudflare:
-#   ingress {
-#     description = "HTTP from Cloudflare"
-#     from_port   = 80
-#     to_port     = 80
-#     protocol    = "tcp"
-#     cidr_blocks = ["0.0.0.0/0"]
-#   }
-#   ingress {
-#     description = "HTTPS from Cloudflare"
-#     from_port   = 443
-#     to_port     = 443
-#     protocol    = "tcp"
-#     cidr_blocks = ["0.0.0.0/0"]
-#   }
 
 # 4. Ubuntu 22.04 AMI Lookup for Hub Node
 data "aws_ami" "ubuntu_hub" {

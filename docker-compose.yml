@@ -1,4 +1,30 @@
 services:
+  grafana-lgtm:
+    image: grafana/otel-lgtm:0.8.2
+    container_name: edr-grafana-lgtm
+    environment:
+      ENABLE_LOGS_GRAFANA: "true"
+    ports:
+      - "3001:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      start_period: 60s
+      interval: 15s
+      timeout: 10s
+      retries: 8
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    container_name: edr-otel-collector
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+    volumes:
+      - ./infra/observability/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      - grafana-lgtm
+
   postgres:
     image: postgres:16-alpine
     container_name: edr-postgres

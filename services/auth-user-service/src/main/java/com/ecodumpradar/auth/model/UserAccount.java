@@ -1,5 +1,6 @@
 package com.ecodumpradar.auth.model;
 
+import com.ecodumpradar.security.SystemRole;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -30,7 +31,7 @@ public class UserAccount {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)
-    private Role role;
+    private SystemRole role;
 
     @Column(nullable = false)
     private boolean active;

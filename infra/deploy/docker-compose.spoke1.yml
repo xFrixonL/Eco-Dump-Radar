@@ -55,6 +55,10 @@ services:
     restart: always
     ports:
       - "8081:8081"
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://${HUB_PRIVATE_IP}:4318"
+      MANAGEMENT_OTLP_METRICS_EXPORT_URL: "http://${HUB_PRIVATE_IP}:4318/v1/metrics"
+      SENTRY_DSN: "${SENTRY_DSN:-}"
     command:
       - "--spring.datasource.url=jdbc:postgresql://postgres:5432/auth_db"
       - "--spring.datasource.username=edr_user"
@@ -77,6 +81,10 @@ services:
     restart: always
     ports:
       - "8082:8082"
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://${HUB_PRIVATE_IP}:4318"
+      MANAGEMENT_OTLP_METRICS_EXPORT_URL: "http://${HUB_PRIVATE_IP}:4318/v1/metrics"
+      SENTRY_DSN: "${SENTRY_DSN:-}"
     command:
       - "--spring.datasource.url=jdbc:postgresql://postgres:5432/report_command_db"
       - "--spring.datasource.username=edr_user"

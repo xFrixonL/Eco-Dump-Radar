@@ -1,6 +1,6 @@
 package com.ecodumpradar.auth.dto;
 
-import com.ecodumpradar.auth.model.Role;
+import com.ecodumpradar.security.SystemRole;
 
 import java.util.UUID;
 
@@ -8,6 +8,6 @@ public record AuthResponse(
     UUID userId,
     String fullName,
     String email,
-    Role role,
+    SystemRole role,
     String accessToken
 ) {}
