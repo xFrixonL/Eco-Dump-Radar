@@ -121,6 +121,38 @@ resource "aws_security_group" "hub_core_sg" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
+  ingress {
+    description = "Grafana LGTM from Hub network"
+    from_port   = 3001
+    to_port     = 3001
+    protocol    = "tcp"
+    cidr_blocks = [var.hub_vpc_cidr]
+  }
+
+  ingress {
+    description = "OTLP telemetry from Spoke 1"
+    from_port   = 4317
+    to_port     = 4318
+    protocol    = "tcp"
+    cidr_blocks = [var.spoke1_vpc_cidr]
+  }
+
+  ingress {
+    description = "Kafka from Spoke 1"
+    from_port   = 9092
+    to_port     = 9092
+    protocol    = "tcp"
+    cidr_blocks = [var.spoke1_vpc_cidr]
+  }
+
+  ingress {
+    description = "Spring Cloud Config Server from Spoke 1"
+    from_port   = 8888
+    to_port     = 8888
+    protocol    = "tcp"
+    cidr_blocks = [var.spoke1_vpc_cidr]
+  }
+
   egress {
     from_port   = 0
     to_port     = 0
@@ -133,13 +165,40 @@ resource "aws_security_group" "hub_core_sg" {
   }
 }
 
+resource "aws_security_group" "hub_admin_sg" {
+  provider    = aws.hub
+  name        = "edr-${var.environment}-hub-admin-sg"
+  description = "Hub administrative host access and private database connectivity"
+  vpc_id      = aws_vpc.hub.id
+
+  ingress {
+    description = "Administrative SSH from Hub VPC"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = [var.hub_vpc_cidr]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name = "edr-${var.environment}-hub-admin-sg"
+  }
+}
+
 # 3. ECR Repositories for Sprint 1 Docker Images
 locals {
   ecr_services = [
     "edr-discovery-server",
     "edr-api-gateway",
     "edr-auth-user-service",
-    "edr-report-command-service"
+    "edr-report-command-service",
+    "edr-config-server"
   ]
 }
 
@@ -178,7 +237,7 @@ resource "aws_instance" "hub_gateway_node" {
   ami                         = data.aws_ami.ubuntu_hub.id
   instance_type               = "t3.small"
   subnet_id                   = aws_subnet.hub_public_a.id
-  vpc_security_group_ids      = [aws_security_group.hub_core_sg.id]
+  vpc_security_group_ids      = [aws_security_group.hub_core_sg.id, aws_security_group.hub_admin_sg.id]
   key_name                    = var.hub_key_name
   associate_public_ip_address = true
 

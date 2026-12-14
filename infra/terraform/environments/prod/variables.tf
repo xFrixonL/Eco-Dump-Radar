@@ -33,3 +33,21 @@ variable "spoke1_key_name" {
   type        = string
   default     = "edr-prod-spoke1-key"
 }
+
+variable "rds_instance_class" {
+  description = "Cost-optimized RDS instance class"
+  type        = string
+  default     = "db.t3.micro"
+}
+
+variable "rds_master_username" {
+  description = "Master username for the Spoke 1 RDS instance"
+  type        = string
+  default     = "edr_admin"
+}
+
+variable "rds_master_password" {
+  description = "Master password for the Spoke 1 RDS instance"
+  type        = string
+  sensitive   = true
+}

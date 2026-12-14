@@ -115,6 +115,81 @@ resource "aws_route" "spoke1_to_hub" {
   depends_on                = [aws_vpc_peering_connection_accepter.spoke1_accept]
 }
 
+resource "aws_vpc_peering_connection_options" "hub_requester" {
+  provider                  = aws.hub
+  vpc_peering_connection_id = aws_vpc_peering_connection.hub_to_spoke1.id
+
+  requester {
+    allow_remote_vpc_dns_resolution = true
+  }
+
+  depends_on = [aws_vpc_peering_connection_accepter.spoke1_accept]
+}
+
+resource "aws_vpc_peering_connection_options" "spoke1_accepter" {
+  provider                  = aws.spoke1
+  vpc_peering_connection_id = aws_vpc_peering_connection.hub_to_spoke1.id
+
+  accepter {
+    allow_remote_vpc_dns_resolution = true
+  }
+
+  depends_on = [aws_vpc_peering_connection_accepter.spoke1_accept]
+}
+
+resource "aws_subnet" "spoke1_private_a" {
+  provider                = aws.spoke1
+  vpc_id                  = aws_vpc.spoke1.id
+  cidr_block              = "10.3.3.0/24"
+  availability_zone       = "${var.aws_region}a"
+  map_public_ip_on_launch = false
+
+  tags = {
+    Name = "edr-${var.environment}-spoke1-private-a"
+  }
+}
+
+resource "aws_subnet" "spoke1_private_b" {
+  provider                = aws.spoke1
+  vpc_id                  = aws_vpc.spoke1.id
+  cidr_block              = "10.3.4.0/24"
+  availability_zone       = "${var.aws_region}b"
+  map_public_ip_on_launch = false
+
+  tags = {
+    Name = "edr-${var.environment}-spoke1-private-b"
+  }
+}
+
+resource "aws_route_table" "spoke1_private" {
+  provider = aws.spoke1
+  vpc_id   = aws_vpc.spoke1.id
+
+  tags = {
+    Name = "edr-${var.environment}-spoke1-private-rt"
+  }
+}
+
+resource "aws_route" "spoke1_private_to_hub" {
+  provider                  = aws.spoke1
+  route_table_id            = aws_route_table.spoke1_private.id
+  destination_cidr_block    = var.hub_vpc_cidr
+  vpc_peering_connection_id = aws_vpc_peering_connection.hub_to_spoke1.id
+  depends_on                = [aws_vpc_peering_connection_accepter.spoke1_accept]
+}
+
+resource "aws_route_table_association" "spoke1_private_a" {
+  provider       = aws.spoke1
+  subnet_id      = aws_subnet.spoke1_private_a.id
+  route_table_id = aws_route_table.spoke1_private.id
+}
+
+resource "aws_route_table_association" "spoke1_private_b" {
+  provider       = aws.spoke1
+  subnet_id      = aws_subnet.spoke1_private_b.id
+  route_table_id = aws_route_table.spoke1_private.id
+}
+
 # 3. ECS Cluster for Spoke 1 Microservices & n8n
 resource "aws_ecs_cluster" "spoke1" {
   provider = aws.spoke1
@@ -239,5 +314,206 @@ resource "aws_autoscaling_group" "spoke1_asg" {
     key                 = "Environment"
     value               = var.environment
     propagate_at_launch = true
+  }
+}
+
+resource "aws_security_group" "spoke1_alb_sg" {
+  provider    = aws.spoke1
+  name        = "edr-${var.environment}-spoke1-alb-sg"
+  description = "Allow Hub API Gateway traffic to Spoke 1 ALB"
+  vpc_id      = aws_vpc.spoke1.id
+
+  ingress {
+    description = "HTTP from Hub VPC"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = [var.hub_vpc_cidr]
+  }
+
+  egress {
+    from_port   = 8081
+    to_port     = 8082
+    protocol    = "tcp"
+    cidr_blocks = [var.spoke1_vpc_cidr]
+  }
+
+  tags = {
+    Name = "edr-${var.environment}-spoke1-alb-sg"
+  }
+}
+
+resource "aws_lb" "spoke1" {
+  provider           = aws.spoke1
+  name               = "edr-${var.environment}-spoke1-alb"
+  internal           = true
+  load_balancer_type = "application"
+  security_groups    = [aws_security_group.spoke1_alb_sg.id]
+  subnets            = [aws_subnet.spoke1_private_a.id, aws_subnet.spoke1_private_b.id]
+
+  tags = {
+    Name        = "edr-${var.environment}-spoke1-alb"
+    Environment = var.environment
+  }
+}
+
+resource "aws_lb_target_group" "auth_user_service" {
+  provider    = aws.spoke1
+  name        = "edr-${var.environment}-auth"
+  port        = 8081
+  protocol    = "HTTP"
+  target_type = "instance"
+  vpc_id      = aws_vpc.spoke1.id
+
+  health_check {
+    enabled             = true
+    path                = "/actuator/health"
+    protocol            = "HTTP"
+    matcher             = "200"
+    interval            = 30
+    timeout             = 5
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+  }
+}
+
+resource "aws_lb_target_group" "report_command_service" {
+  provider    = aws.spoke1
+  name        = "edr-${var.environment}-reports"
+  port        = 8082
+  protocol    = "HTTP"
+  target_type = "instance"
+  vpc_id      = aws_vpc.spoke1.id
+
+  health_check {
+    enabled             = true
+    path                = "/actuator/health"
+    protocol            = "HTTP"
+    matcher             = "200"
+    interval            = 30
+    timeout             = 5
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+  }
+}
+
+resource "aws_lb_listener" "spoke1_http" {
+  provider          = aws.spoke1
+  load_balancer_arn = aws_lb.spoke1.arn
+  port              = 80
+  protocol          = "HTTP"
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.report_command_service.arn
+  }
+}
+
+resource "aws_lb_listener_rule" "auth_user_service" {
+  provider     = aws.spoke1
+  listener_arn = aws_lb_listener.spoke1_http.arn
+  priority     = 10
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.auth_user_service.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/api/v1/auth", "/api/v1/auth/*", "/api/v1/users", "/api/v1/users/*"]
+    }
+  }
+}
+
+resource "aws_autoscaling_attachment" "auth_user_service" {
+  provider               = aws.spoke1
+  autoscaling_group_name = aws_autoscaling_group.spoke1_asg.name
+  lb_target_group_arn    = aws_lb_target_group.auth_user_service.arn
+}
+
+resource "aws_autoscaling_attachment" "report_command_service" {
+  provider               = aws.spoke1
+  autoscaling_group_name = aws_autoscaling_group.spoke1_asg.name
+  lb_target_group_arn    = aws_lb_target_group.report_command_service.arn
+}
+
+resource "aws_security_group" "rds_sg" {
+  provider    = aws.spoke1
+  name        = "edr-${var.environment}-rds-sg"
+  description = "Allow PostgreSQL only from Spoke workloads and Hub administration"
+  vpc_id      = aws_vpc.spoke1.id
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name = "edr-${var.environment}-rds-sg"
+  }
+}
+
+resource "aws_security_group_rule" "rds_from_spoke1" {
+  provider                 = aws.spoke1
+  type                     = "ingress"
+  description              = "PostgreSQL from Spoke 1 workloads"
+  security_group_id        = aws_security_group.rds_sg.id
+  from_port                = 5432
+  to_port                  = 5432
+  protocol                 = "tcp"
+  source_security_group_id = aws_security_group.spoke1_workloads_sg.id
+}
+
+resource "aws_security_group_rule" "rds_from_hub_admin" {
+  provider                 = aws.spoke1
+  type                     = "ingress"
+  description              = "PostgreSQL from Hub administration"
+  security_group_id        = aws_security_group.rds_sg.id
+  from_port                = 5432
+  to_port                  = 5432
+  protocol                 = "tcp"
+  source_security_group_id = "${data.aws_caller_identity.hub.account_id}/${aws_security_group.hub_admin_sg.id}"
+
+  depends_on = [aws_vpc_peering_connection_accepter.spoke1_accept]
+}
+
+resource "aws_db_subnet_group" "spoke1" {
+  provider   = aws.spoke1
+  name       = "edr-${var.environment}-spoke1-rds-subnets"
+  subnet_ids = [aws_subnet.spoke1_private_a.id, aws_subnet.spoke1_private_b.id]
+
+  tags = {
+    Name        = "edr-${var.environment}-spoke1-rds-subnets"
+    Environment = var.environment
+  }
+}
+
+resource "aws_db_instance" "postgres" {
+  provider                   = aws.spoke1
+  identifier                 = "edr-${var.environment}-spoke1-postgres"
+  engine                     = "postgres"
+  engine_version             = "16.11"
+  instance_class             = var.rds_instance_class
+  allocated_storage          = 20
+  storage_type               = "gp3"
+  storage_encrypted          = true
+  username                   = var.rds_master_username
+  password                   = var.rds_master_password
+  port                       = 5432
+  db_subnet_group_name       = aws_db_subnet_group.spoke1.name
+  vpc_security_group_ids     = [aws_security_group.rds_sg.id]
+  publicly_accessible        = false
+  multi_az                   = false
+  auto_minor_version_upgrade = true
+  backup_retention_period    = 7
+  deletion_protection        = false
+  skip_final_snapshot        = true
+
+  tags = {
+    Name        = "edr-${var.environment}-spoke1-postgres"
+    Environment = var.environment
   }
 }

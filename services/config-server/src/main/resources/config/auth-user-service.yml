@@ -1,0 +1,8 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/edr_auth_db}
+    username: ${SPRING_DATASOURCE_USERNAME:edr_admin}
+    password: ${SPRING_DATASOURCE_PASSWORD:edr_secret_password}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect

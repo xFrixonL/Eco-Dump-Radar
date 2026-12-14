@@ -9,12 +9,14 @@ import com.ecodumpradar.report.command.infrastructure.adapter.out.persistence.re
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
@@ -43,7 +45,7 @@ public class ReportPersistenceAdapter implements ReportRepositoryPort {
 
         reportRepository.save(entity);
 
-        String payloadJson = serializeReportEvent(report);
+        String payloadJson = serializeReportEvent(report, UUID.randomUUID(), MDC.get("trace_id"));
 
         OutboxEventEntity outboxEvent = OutboxEventEntity.builder()
                 .aggregateType("WASTE_REPORT")
@@ -59,11 +61,13 @@ public class ReportPersistenceAdapter implements ReportRepositoryPort {
         return report;
     }
 
-    private String serializeReportEvent(WasteReport report) {
+    private String serializeReportEvent(WasteReport report, UUID eventId, String traceId) {
         try {
             Map<String, Object> event = new LinkedHashMap<>();
             event.put("eventType", "REPORT_CREATED");
+            event.put("eventId", eventId.toString());
             event.put("reportId", report.getId().toString());
+            event.put("userId", report.getReporterId().toString());
             event.put("reporterId", report.getReporterId().toString());
             event.put("reporterEmail", report.getReporterEmail());
             event.put("latitude", report.getLatitude());
@@ -72,6 +76,7 @@ public class ReportPersistenceAdapter implements ReportRepositoryPort {
             event.put("description", report.getDescription());
             event.put("severity", report.getSeverity().name());
             event.put("status", report.getStatus());
+            event.put("traceId", traceId);
             event.put("occurredAt", report.getCreatedAt().toString());
             return objectMapper.writeValueAsString(event);
         } catch (JsonProcessingException e) {
