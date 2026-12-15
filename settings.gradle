@@ -14,5 +14,6 @@ include(
     'services:discovery-server',
     'services:api-gateway',
     'services:auth-user-service',
-    'services:report-command-service'
+    'services:report-command-service',
+    'services:config-server'
 )
