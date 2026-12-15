@@ -4,14 +4,13 @@ import java.time.Instant;
 import java.util.UUID;
 
 public record ReportCreatedEvent(
+        UUID eventId,
         UUID reportId,
-        UUID reporterId,
+        UUID userId,
         double latitude,
         double longitude,
-        String addressReference,
-        String description,
-        String imageUrl,
         String severity,
+        String description,
         String traceId,
         Instant occurredAt
 ) {}

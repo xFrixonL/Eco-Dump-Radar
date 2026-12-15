@@ -1,5 +1,6 @@
 package com.ecodumpradar.report.command.functional;
 
+import com.ecodumpradar.common.event.ReportCreatedEvent;
 import com.ecodumpradar.report.command.infrastructure.adapter.out.persistence.repository.JpaOutboxEventRepository;
 import com.ecodumpradar.security.jwt.JwtService;
 import com.ecodumpradar.security.SystemRole;
@@ -10,6 +11,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -45,6 +47,9 @@ class ReportFunctionalTest {
 
     @MockitoBean
     private RabbitTemplate rabbitTemplate;
+
+    @MockitoBean
+    private KafkaTemplate<String, ReportCreatedEvent> kafkaTemplate;
 
     @Test
     void shouldRejectUnauthorizedRequestAndPersistReportWithOutboxWhenAuthorized() throws Exception {

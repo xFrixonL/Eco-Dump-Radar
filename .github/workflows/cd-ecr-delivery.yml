@@ -84,7 +84,7 @@ jobs:
           ENV_NAME: ${{ steps.env-config.outputs.env_name }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          for SERVICE in discovery-server api-gateway auth-user-service report-command-service; do
+          for SERVICE in discovery-server api-gateway auth-user-service report-command-service config-server; do
             REPO="${ENV_NAME}/edr-${SERVICE}"
             docker build -t "$ECR_REGISTRY/$REPO:$IMAGE_TAG" -t "$ECR_REGISTRY/$REPO:latest" "./services/$SERVICE"
             docker push "$ECR_REGISTRY/$REPO:$IMAGE_TAG"
@@ -111,6 +111,30 @@ jobs:
           SPOKE1_PRIVATE_IP=$(echo "$SPOKE1_JSON" | awk '{print $2}')
           echo "spoke1_public_ip=$SPOKE1_PUBLIC_IP" >> $GITHUB_OUTPUT
           echo "spoke1_private_ip=$SPOKE1_PRIVATE_IP" >> $GITHUB_OUTPUT
+
+          ALB_DNS_NAME=$(AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.spoke1_key }}" \
+            AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.spoke1_secret }}" \
+            AWS_SESSION_TOKEN="${{ steps.env-config.outputs.spoke1_token }}" \
+            aws elbv2 describe-load-balancers \
+            --names "edr-${ENV_NAME}-spoke1-alb" \
+            --query "LoadBalancers[0].DNSName" --output text)
+          if [ -z "$ALB_DNS_NAME" ] || [ "$ALB_DNS_NAME" = "None" ]; then
+            echo "Could not discover the Spoke 1 ALB DNS name." >&2
+            exit 1
+          fi
+          echo "alb_dns_name=$ALB_DNS_NAME" >> $GITHUB_OUTPUT
+
+          RDS_HOST=$(AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.spoke1_key }}" \
+            AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.spoke1_secret }}" \
+            AWS_SESSION_TOKEN="${{ steps.env-config.outputs.spoke1_token }}" \
+            aws rds describe-db-instances \
+            --db-instance-identifier "edr-${ENV_NAME}-spoke1-postgres" \
+            --query "DBInstances[0].Endpoint.Address" --output text)
+          if [ -z "$RDS_HOST" ] || [ "$RDS_HOST" = "None" ]; then
+            echo "Could not discover the Spoke 1 RDS endpoint." >&2
+            exit 1
+          fi
+          echo "rds_host=$RDS_HOST" >> $GITHUB_OUTPUT
 
       - name: Prepare Deployment Bundle
         run: |
@@ -165,6 +189,8 @@ jobs:
             cat <<EOF > .env
             ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
             ENV_NAME=${{ steps.env-config.outputs.env_name }}
+            HUB_PRIVATE_IP=${{ steps.discover-ips.outputs.hub_private_ip }}
+            AWS_ALB_URL=http://${{ steps.discover-ips.outputs.alb_dns_name }}
             EOF
             export AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.hub_key }}"
             export AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.hub_secret }}"
@@ -186,17 +212,23 @@ jobs:
 
       - name: Deploy Stack on Spoke 1 EC2 (ASG)
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          RDS_MASTER_PASSWORD: ${{ secrets.RDS_MASTER_PASSWORD }}
         with:
           host: ${{ steps.discover-ips.outputs.spoke1_public_ip }}
           username: ubuntu
           key: ${{ github.ref_name == 'prod' && secrets.AWS_PROD_SPOKE1_SSH_KEY || secrets.AWS_QA_SPOKE1_SSH_KEY }}
+          envs: RDS_MASTER_PASSWORD
           script: |
             cd /home/ubuntu/edr-app
+            umask 077
             cat <<EOF > .env
             ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
             ENV_NAME=${{ steps.env-config.outputs.env_name }}
             HUB_PRIVATE_IP=${{ steps.discover-ips.outputs.hub_private_ip }}
             SPOKE1_PRIVATE_IP=${{ steps.discover-ips.outputs.spoke1_private_ip }}
+            RDS_HOST=${{ steps.discover-ips.outputs.rds_host }}
+            RDS_MASTER_USERNAME=edr_admin
             EOF
             export AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.spoke1_key }}"
             export AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.spoke1_secret }}"

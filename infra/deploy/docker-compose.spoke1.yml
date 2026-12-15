@@ -1,20 +1,25 @@
 services:
-  postgres:
+  rds-init:
     image: postgres:16-alpine
-    container_name: edr-postgres
-    restart: always
+    container_name: edr-rds-init
+    restart: "no"
     environment:
-      POSTGRES_USER: edr_user
-      POSTGRES_PASSWORD: edr_password
-      POSTGRES_DB: postgres
-    volumes:
-      - pg_data:/var/lib/postgresql/data
-      - ./init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U edr_user -d auth_db && pg_isready -U edr_user -d report_command_db"]
-      interval: 5s
-      timeout: 5s
-      retries: 15
+      PGHOST: "${RDS_HOST:?RDS_HOST must be set}"
+      PGPORT: "5432"
+      PGUSER: "${RDS_MASTER_USERNAME:-edr_admin}"
+      PGPASSWORD: "${RDS_MASTER_PASSWORD:?RDS_MASTER_PASSWORD must be set}"
+      PGDATABASE: postgres
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        until pg_isready; do sleep 5; done
+        for database in edr_auth_db edr_reports_db; do
+          exists=$$(psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$$database'")
+          if [ "$$exists" != "1" ]; then
+            psql -d postgres -c "CREATE DATABASE \"$$database\""
+          fi
+        done
 
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
@@ -56,22 +61,30 @@ services:
     ports:
       - "8081:8081"
     environment:
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://${RDS_HOST:?RDS_HOST must be set}:5432/edr_auth_db"
+      SPRING_DATASOURCE_USERNAME: "${RDS_MASTER_USERNAME:-edr_admin}"
+      SPRING_DATASOURCE_PASSWORD: "${RDS_MASTER_PASSWORD:?RDS_MASTER_PASSWORD must be set}"
+      RDS_HOST: "${RDS_HOST:?RDS_HOST must be set}"
+      RDS_USERNAME: "${RDS_MASTER_USERNAME:-edr_admin}"
+      RDS_PASSWORD: "${RDS_MASTER_PASSWORD:?RDS_MASTER_PASSWORD must be set}"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: edr_rabbit
+      SPRING_RABBITMQ_PASSWORD: edr_rabbit_pass
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "http://${HUB_PRIVATE_IP}:8761/eureka/"
+      SPRING_CONFIG_IMPORT: "configserver:http://${HUB_PRIVATE_IP}:8888"
+      SPRING_PROFILES_ACTIVE: ${ENV_NAME:-qa}
+      CONFIG_SERVER_URI: "http://${HUB_PRIVATE_IP}:8888"
+      KAFKA_BOOTSTRAP_SERVERS: "${HUB_PRIVATE_IP}:9092"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://${HUB_PRIVATE_IP}:4318"
       MANAGEMENT_OTLP_METRICS_EXPORT_URL: "http://${HUB_PRIVATE_IP}:4318/v1/metrics"
       SENTRY_DSN: "${SENTRY_DSN:-}"
     command:
-      - "--spring.datasource.url=jdbc:postgresql://postgres:5432/auth_db"
-      - "--spring.datasource.username=edr_user"
-      - "--spring.datasource.password=edr_password"
-      - "--spring.rabbitmq.host=rabbitmq"
-      - "--spring.rabbitmq.username=edr_rabbit"
-      - "--spring.rabbitmq.password=edr_rabbit_pass"
       - "--eureka.client.service-url.defaultZone=http://${HUB_PRIVATE_IP}:8761/eureka/"
       - "--eureka.instance.prefer-ip-address=true"
       - "--eureka.instance.ip-address=${SPOKE1_PRIVATE_IP}"
     depends_on:
-      postgres:
-        condition: service_healthy
+      rds-init:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
 
@@ -82,25 +95,32 @@ services:
     ports:
       - "8082:8082"
     environment:
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://${RDS_HOST:?RDS_HOST must be set}:5432/edr_reports_db"
+      SPRING_DATASOURCE_USERNAME: "${RDS_MASTER_USERNAME:-edr_admin}"
+      SPRING_DATASOURCE_PASSWORD: "${RDS_MASTER_PASSWORD:?RDS_MASTER_PASSWORD must be set}"
+      RDS_HOST: "${RDS_HOST:?RDS_HOST must be set}"
+      RDS_USERNAME: "${RDS_MASTER_USERNAME:-edr_admin}"
+      RDS_PASSWORD: "${RDS_MASTER_PASSWORD:?RDS_MASTER_PASSWORD must be set}"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: edr_rabbit
+      SPRING_RABBITMQ_PASSWORD: edr_rabbit_pass
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "http://${HUB_PRIVATE_IP}:8761/eureka/"
+      SPRING_CONFIG_IMPORT: "configserver:http://${HUB_PRIVATE_IP}:8888"
+      SPRING_PROFILES_ACTIVE: ${ENV_NAME:-qa}
+      CONFIG_SERVER_URI: "http://${HUB_PRIVATE_IP}:8888"
+      KAFKA_BOOTSTRAP_SERVERS: "${HUB_PRIVATE_IP}:9092"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://${HUB_PRIVATE_IP}:4318"
       MANAGEMENT_OTLP_METRICS_EXPORT_URL: "http://${HUB_PRIVATE_IP}:4318/v1/metrics"
       SENTRY_DSN: "${SENTRY_DSN:-}"
     command:
-      - "--spring.datasource.url=jdbc:postgresql://postgres:5432/report_command_db"
-      - "--spring.datasource.username=edr_user"
-      - "--spring.datasource.password=edr_password"
-      - "--spring.rabbitmq.host=rabbitmq"
-      - "--spring.rabbitmq.username=edr_rabbit"
-      - "--spring.rabbitmq.password=edr_rabbit_pass"
       - "--eureka.client.service-url.defaultZone=http://${HUB_PRIVATE_IP}:8761/eureka/"
       - "--eureka.instance.prefer-ip-address=true"
       - "--eureka.instance.ip-address=${SPOKE1_PRIVATE_IP}"
     depends_on:
-      postgres:
-        condition: service_healthy
+      rds-init:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
 
 volumes:
-  pg_data:
   n8n_data:

@@ -8,7 +8,7 @@ services:
     volumes:
       - ./infra/docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U edr_user -d auth_db && pg_isready -U edr_user -d report_command_db"]
+      test: ["CMD-SHELL", "pg_isready -U edr_user -d edr_auth_db && pg_isready -U edr_user -d edr_reports_db"]
       interval: 5s
       timeout: 5s
       retries: 15
@@ -47,7 +47,7 @@ services:
   auth-user-service:
     build: ./services/auth-user-service
     environment:
-      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/auth_db"
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/edr_auth_db"
       SPRING_DATASOURCE_USERNAME: "edr_user"
       SPRING_DATASOURCE_PASSWORD: "edr_password"
       SPRING_RABBITMQ_HOST: "rabbitmq"
@@ -55,7 +55,7 @@ services:
       SPRING_RABBITMQ_PASSWORD: "edr_rabbit_pass"
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "http://discovery-server:8761/eureka/"
     command:
-      - "--spring.datasource.url=jdbc:postgresql://postgres:5432/auth_db"
+      - "--spring.datasource.url=jdbc:postgresql://postgres:5432/edr_auth_db"
       - "--spring.datasource.username=edr_user"
       - "--spring.datasource.password=edr_password"
       - "--spring.rabbitmq.host=rabbitmq"
@@ -73,7 +73,7 @@ services:
   report-command-service:
     build: ./services/report-command-service
     environment:
-      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/report_command_db"
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/edr_reports_db"
       SPRING_DATASOURCE_USERNAME: "edr_user"
       SPRING_DATASOURCE_PASSWORD: "edr_password"
       SPRING_RABBITMQ_HOST: "rabbitmq"
@@ -81,7 +81,7 @@ services:
       SPRING_RABBITMQ_PASSWORD: "edr_rabbit_pass"
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "http://discovery-server:8761/eureka/"
     command:
-      - "--spring.datasource.url=jdbc:postgresql://postgres:5432/report_command_db"
+      - "--spring.datasource.url=jdbc:postgresql://postgres:5432/edr_reports_db"
       - "--spring.datasource.username=edr_user"
       - "--spring.datasource.password=edr_password"
       - "--spring.rabbitmq.host=rabbitmq"
