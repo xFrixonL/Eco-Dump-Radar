@@ -20,7 +20,7 @@ output "spoke1_ecs_cluster_name" {
 
 output "hub_static_public_ip" {
   description = "Static Elastic IP for Cloudflare DNS A-record"
-  value       = aws_eip.hub_static_ip.public_ip
+  value       = aws_eip.hub.public_ip
 }
 
 output "spoke1_asg_name" {
