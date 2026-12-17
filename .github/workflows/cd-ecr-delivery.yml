@@ -250,6 +250,9 @@ jobs:
             export AWS_SESSION_TOKEN="${{ steps.env-config.outputs.hub_token }}"
             export AWS_DEFAULT_REGION="us-east-1"
             aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin ${{ steps.login-ecr.outputs.registry }}
+            docker container prune -f || true
+            docker image prune -af --filter "until=24h" || true
+            docker builder prune -af || true
             docker compose -f docker-compose.hub.yml pull
             docker compose -f docker-compose.hub.yml up -d --remove-orphans
 
