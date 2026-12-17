@@ -7,6 +7,28 @@ on:
     branches: [dev, qa, prod]
 
 jobs:
+  terraform-static-validation:
+    name: Terraform Static Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive infra/terraform
+
+      - name: Initialize and validate QA
+        run: terraform -chdir=infra/terraform/environments/qa init -backend=false && terraform -chdir=infra/terraform/environments/qa validate
+
+      - name: Initialize and validate prod
+        run: terraform -chdir=infra/terraform/environments/prod init -backend=false && terraform -chdir=infra/terraform/environments/prod validate
+
   unit-and-functional-tests:
     name: 1. Unit & Functional Tests + Build
     runs-on: ubuntu-latest

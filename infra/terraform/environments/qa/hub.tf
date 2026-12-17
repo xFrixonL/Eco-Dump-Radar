@@ -210,9 +210,13 @@ data "aws_ami" "ubuntu_hub" {
 
 # 5. Hub Edge Node (API Gateway, Eureka Discovery & Reverse Proxy)
 resource "aws_instance" "hub_gateway_node" {
-  provider                    = aws.hub
-  ami                         = data.aws_ami.ubuntu_hub.id
-  instance_type               = "t3.medium"
+  provider      = aws.hub
+  ami           = data.aws_ami.ubuntu_hub.id
+  instance_type = "t3.medium"
+  root_block_device {
+    volume_size = 30
+    volume_type = "gp3"
+  }
   subnet_id                   = aws_subnet.hub_public_a.id
   vpc_security_group_ids      = [aws_security_group.hub_core_sg.id]
   key_name                    = var.hub_key_name
