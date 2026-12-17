@@ -52,14 +52,21 @@ resource "aws_route_table" "spoke1" {
   provider = aws.spoke1
   vpc_id   = aws_vpc.spoke1.id
 
-  route {
-    cidr_block = "0.0.0.0/0"
-    gateway_id = aws_internet_gateway.spoke1.id
-  }
-
   tags = {
     Name = "edr-${var.environment}-spoke1-rt"
   }
+}
+
+resource "aws_route" "spoke1_internet" {
+  provider               = aws.spoke1
+  route_table_id         = aws_route_table.spoke1.id
+  destination_cidr_block = "0.0.0.0/0"
+  gateway_id             = aws_internet_gateway.spoke1.id
+}
+
+import {
+  to = aws_route.spoke1_internet
+  id = "${aws_route_table.spoke1.id}_0.0.0.0/0"
 }
 
 resource "aws_route_table_association" "spoke1_a" {
@@ -88,7 +95,12 @@ resource "aws_vpc_peering_connection" "hub_to_spoke1" {
   }
 }
 
-resource "aws_vpc_peering_connection_accepter" "spoke1_accept" {
+moved {
+  from = aws_vpc_peering_connection_accepter.spoke1_accept
+  to   = aws_vpc_peering_connection_accepter.spoke1
+}
+
+resource "aws_vpc_peering_connection_accepter" "spoke1" {
   provider                  = aws.spoke1
   vpc_peering_connection_id = aws_vpc_peering_connection.hub_to_spoke1.id
   auto_accept               = true
@@ -104,7 +116,7 @@ resource "aws_route" "hub_to_spoke1" {
   route_table_id            = aws_route_table.hub_public.id
   destination_cidr_block    = var.spoke1_vpc_cidr
   vpc_peering_connection_id = aws_vpc_peering_connection.hub_to_spoke1.id
-  depends_on                = [aws_vpc_peering_connection_accepter.spoke1_accept]
+  depends_on                = [aws_vpc_peering_connection_accepter.spoke1]
 }
 
 resource "aws_route" "spoke1_to_hub" {
@@ -112,7 +124,7 @@ resource "aws_route" "spoke1_to_hub" {
   route_table_id            = aws_route_table.spoke1.id
   destination_cidr_block    = var.hub_vpc_cidr
   vpc_peering_connection_id = aws_vpc_peering_connection.hub_to_spoke1.id
-  depends_on                = [aws_vpc_peering_connection_accepter.spoke1_accept]
+  depends_on                = [aws_vpc_peering_connection_accepter.spoke1]
 }
 
 resource "aws_vpc_peering_connection_options" "hub_requester" {
@@ -123,7 +135,7 @@ resource "aws_vpc_peering_connection_options" "hub_requester" {
     allow_remote_vpc_dns_resolution = true
   }
 
-  depends_on = [aws_vpc_peering_connection_accepter.spoke1_accept]
+  depends_on = [aws_vpc_peering_connection_accepter.spoke1]
 }
 
 resource "aws_vpc_peering_connection_options" "spoke1_accepter" {
@@ -134,7 +146,7 @@ resource "aws_vpc_peering_connection_options" "spoke1_accepter" {
     allow_remote_vpc_dns_resolution = true
   }
 
-  depends_on = [aws_vpc_peering_connection_accepter.spoke1_accept]
+  depends_on = [aws_vpc_peering_connection_accepter.spoke1]
 }
 
 resource "aws_subnet" "spoke1_private_a" {
@@ -175,7 +187,7 @@ resource "aws_route" "spoke1_private_to_hub" {
   route_table_id            = aws_route_table.spoke1_private.id
   destination_cidr_block    = var.hub_vpc_cidr
   vpc_peering_connection_id = aws_vpc_peering_connection.hub_to_spoke1.id
-  depends_on                = [aws_vpc_peering_connection_accepter.spoke1_accept]
+  depends_on                = [aws_vpc_peering_connection_accepter.spoke1]
 }
 
 resource "aws_route_table_association" "spoke1_private_a" {
@@ -475,9 +487,9 @@ resource "aws_security_group_rule" "rds_from_hub_admin" {
   from_port                = 5432
   to_port                  = 5432
   protocol                 = "tcp"
-  source_security_group_id = "${data.aws_caller_identity.hub.account_id}/${aws_security_group.hub_admin_sg.id}"
+  source_security_group_id = aws_security_group.hub_core_sg.id
 
-  depends_on = [aws_vpc_peering_connection_accepter.spoke1_accept]
+  depends_on = [aws_vpc_peering_connection_accepter.spoke1]
 }
 
 resource "aws_db_subnet_group" "spoke1" {

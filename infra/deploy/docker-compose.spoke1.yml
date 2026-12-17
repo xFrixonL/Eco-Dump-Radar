@@ -71,7 +71,7 @@ services:
       SPRING_RABBITMQ_USERNAME: edr_rabbit
       SPRING_RABBITMQ_PASSWORD: edr_rabbit_pass
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "http://${HUB_PRIVATE_IP}:8761/eureka/"
-      SPRING_CONFIG_IMPORT: "configserver:http://${HUB_PRIVATE_IP}:8888"
+      SPRING_CONFIG_IMPORT: "optional:configserver:http://${HUB_PRIVATE_IP}:8888"
       SPRING_PROFILES_ACTIVE: ${ENV_NAME:-qa}
       CONFIG_SERVER_URI: "http://${HUB_PRIVATE_IP}:8888"
       KAFKA_BOOTSTRAP_SERVERS: "${HUB_PRIVATE_IP}:9092"
@@ -105,7 +105,7 @@ services:
       SPRING_RABBITMQ_USERNAME: edr_rabbit
       SPRING_RABBITMQ_PASSWORD: edr_rabbit_pass
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "http://${HUB_PRIVATE_IP}:8761/eureka/"
-      SPRING_CONFIG_IMPORT: "configserver:http://${HUB_PRIVATE_IP}:8888"
+      SPRING_CONFIG_IMPORT: "optional:configserver:http://${HUB_PRIVATE_IP}:8888"
       SPRING_PROFILES_ACTIVE: ${ENV_NAME:-qa}
       CONFIG_SERVER_URI: "http://${HUB_PRIVATE_IP}:8888"
       KAFKA_BOOTSTRAP_SERVERS: "${HUB_PRIVATE_IP}:9092"
