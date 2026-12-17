@@ -52,14 +52,21 @@ resource "aws_route_table" "hub_public" {
   provider = aws.hub
   vpc_id   = aws_vpc.hub.id
 
-  route {
-    cidr_block = "0.0.0.0/0"
-    gateway_id = aws_internet_gateway.hub.id
-  }
-
   tags = {
     Name = "edr-${var.environment}-hub-public-rt"
   }
+}
+
+resource "aws_route" "hub_public_internet" {
+  provider               = aws.hub
+  route_table_id         = aws_route_table.hub_public.id
+  destination_cidr_block = "0.0.0.0/0"
+  gateway_id             = aws_internet_gateway.hub.id
+}
+
+import {
+  to = aws_route.hub_public_internet
+  id = "${aws_route_table.hub_public.id}_0.0.0.0/0"
 }
 
 resource "aws_route_table_association" "hub_a" {
@@ -77,16 +84,12 @@ resource "aws_route_table_association" "hub_b" {
 # 2. Security Group for Hub Core Services (Gateway, Eureka, SSH)
 resource "aws_security_group" "hub_core_sg" {
   provider    = aws.hub
-  name        = "edr-${var.environment}-hub-core-sg"
-  description = "Allow HTTP/HTTPS, API Gateway, Eureka and Spoke traffic"
+  name_prefix = "edr-${var.environment}-hub-core-sg-"
+  description = "Allow public web, SSH, observability and Spoke traffic"
   vpc_id      = aws_vpc.hub.id
 
-  ingress {
-    description = "API Gateway"
-    from_port   = 9000
-    to_port     = 9000
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+  lifecycle {
+    create_before_destroy = true
   }
 
   ingress {
@@ -94,7 +97,7 @@ resource "aws_security_group" "hub_core_sg" {
     from_port   = 8761
     to_port     = 8761
     protocol    = "tcp"
-    cidr_blocks = [var.hub_vpc_cidr, var.spoke1_vpc_cidr]
+    cidr_blocks = [var.spoke1_vpc_cidr]
   }
 
   ingress {
@@ -103,6 +106,54 @@ resource "aws_security_group" "hub_core_sg" {
     to_port     = 22
     protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "HTTP from Cloudflare and public clients"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "HTTPS from Cloudflare"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "Grafana LGTM from public clients"
+    from_port   = 3001
+    to_port     = 3001
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "OTLP telemetry from Spoke 1"
+    from_port   = 4317
+    to_port     = 4318
+    protocol    = "tcp"
+    cidr_blocks = [var.spoke1_vpc_cidr]
+  }
+
+  ingress {
+    description = "Kafka from Spoke 1"
+    from_port   = 9092
+    to_port     = 9092
+    protocol    = "tcp"
+    cidr_blocks = [var.spoke1_vpc_cidr]
+  }
+
+  ingress {
+    description = "Spring Cloud Config Server from Spoke 1"
+    from_port   = 8888
+    to_port     = 8888
+    protocol    = "tcp"
+    cidr_blocks = [var.spoke1_vpc_cidr]
   }
 
   egress {
@@ -123,7 +174,8 @@ locals {
     "edr-discovery-server",
     "edr-api-gateway",
     "edr-auth-user-service",
-    "edr-report-command-service"
+    "edr-report-command-service",
+    "edr-config-server"
   ]
 }
 
@@ -144,22 +196,6 @@ resource "aws_ecr_repository" "services" {
   }
 }
 
-# Update hub_core_sg ingress rules to also allow HTTP (80) and HTTPS (443) from Cloudflare:
-#   ingress {
-#     description = "HTTP from Cloudflare"
-#     from_port   = 80
-#     to_port     = 80
-#     protocol    = "tcp"
-#     cidr_blocks = ["0.0.0.0/0"]
-#   }
-#   ingress {
-#     description = "HTTPS from Cloudflare"
-#     from_port   = 443
-#     to_port     = 443
-#     protocol    = "tcp"
-#     cidr_blocks = ["0.0.0.0/0"]
-#   }
-
 # 4. Ubuntu 22.04 AMI Lookup for Hub Node
 data "aws_ami" "ubuntu_hub" {
   provider    = aws.hub
@@ -174,9 +210,13 @@ data "aws_ami" "ubuntu_hub" {
 
 # 5. Hub Edge Node (API Gateway, Eureka Discovery & Reverse Proxy)
 resource "aws_instance" "hub_gateway_node" {
-  provider                    = aws.hub
-  ami                         = data.aws_ami.ubuntu_hub.id
-  instance_type               = "t3.small"
+  provider      = aws.hub
+  ami           = data.aws_ami.ubuntu_hub.id
+  instance_type = "t3.medium"
+  root_block_device {
+    volume_size = 30
+    volume_type = "gp3"
+  }
   subnet_id                   = aws_subnet.hub_public_a.id
   vpc_security_group_ids      = [aws_security_group.hub_core_sg.id]
   key_name                    = var.hub_key_name
@@ -186,10 +226,19 @@ resource "aws_instance" "hub_gateway_node" {
               #!/bin/bash
               apt-get update -y
               apt-get install -y docker.io docker-compose-v2 awscli
+              fallocate -l 2G /swapfile
+              chmod 600 /swapfile
+              mkswap /swapfile
+              swapon /swapfile
+              echo '/swapfile none swap sw 0 0' >> /etc/fstab
               systemctl enable docker
               systemctl start docker
               usermod -aG docker ubuntu
               EOF
+
+  lifecycle {
+    ignore_changes = [user_data]
+  }
 
   tags = {
     Name        = "edr-${var.environment}-hub-gateway-node"
@@ -198,7 +247,12 @@ resource "aws_instance" "hub_gateway_node" {
 }
 
 # 6. Static Elastic IP for Cloudflare DNS A-Record
-resource "aws_eip" "hub_static_ip" {
+moved {
+  from = aws_eip.hub_static_ip
+  to   = aws_eip.hub
+}
+
+resource "aws_eip" "hub" {
   provider = aws.hub
   domain   = "vpc"
 
@@ -211,7 +265,7 @@ resource "aws_eip" "hub_static_ip" {
 resource "aws_eip_association" "hub_eip_assoc" {
   provider      = aws.hub
   instance_id   = aws_instance.hub_gateway_node.id
-  allocation_id = aws_eip.hub_static_ip.id
+  allocation_id = aws_eip.hub.id
 }
 
 # 7. Allow Spoke 1 Account to pull Docker images from Hub ECR repositories

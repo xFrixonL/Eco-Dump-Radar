@@ -9,9 +9,11 @@ rootProject.name = 'eco-dump-radar'
 
 include(
     'libs:common-dtos',
+    'libs:resilience-starter',
     'libs:security-jwt',
     'services:discovery-server',
     'services:api-gateway',
     'services:auth-user-service',
-    'services:report-command-service'
+    'services:report-command-service',
+    'services:config-server'
 )

@@ -16,6 +16,51 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate RDS master password
+        env:
+          RDS_MASTER_PASSWORD: ${{ secrets.RDS_MASTER_PASSWORD }}
+        run: |
+          if [ -z "$RDS_MASTER_PASSWORD" ]; then
+            echo "RDS_MASTER_PASSWORD is required before deployment." >&2
+            exit 1
+          fi
+
+      - name: Detect changed microservices
+        id: detect-changes
+        shell: bash
+        run: |
+          ALL_SERVICES="discovery-server api-gateway auth-user-service report-command-service config-server"
+
+          if ! git rev-parse HEAD~1 >/dev/null 2>&1; then
+            SERVICES="$ALL_SERVICES"
+          else
+            CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD)
+            COMMIT_PARTS=$(git rev-list --parents -n 1 HEAD | wc -w)
+
+            if [ "$COMMIT_PARTS" -gt 2 ]; then
+              SERVICES="$ALL_SERVICES"
+            elif echo "$CHANGED_FILES" | grep -Eq '^(libs/|build\.gradle(\.kts)?$|settings\.gradle(\.kts)?$|infra/|\.github/workflows/)'; then
+              SERVICES="$ALL_SERVICES"
+            else
+              SERVICES=""
+              for SERVICE in $ALL_SERVICES; do
+                if echo "$CHANGED_FILES" | grep -q "^services/$SERVICE/"; then
+                  SERVICES="$SERVICES $SERVICE"
+                fi
+              done
+              SERVICES=$(echo "$SERVICES" | xargs)
+            fi
+          fi
+
+          if [ -z "$SERVICES" ]; then
+            SERVICES="$ALL_SERVICES"
+          fi
+
+          echo "services=$SERVICES" >> "$GITHUB_OUTPUT"
+          echo "Changed services: $SERVICES"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -23,10 +68,17 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Set up Gradle Build Cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Build Microservice JARs
+        env:
+          SERVICES: ${{ steps.detect-changes.outputs.services }}
         run: |
           chmod +x gradlew
-          ./gradlew clean bootJar
+          for SERVICE in $SERVICES; do
+            ./gradlew ":services:$SERVICE:clean" ":services:$SERVICE:bootJar"
+          done
 
       - name: Set up Node.js 20 & Build Frontend Bundle
         uses: actions/setup-node@v4
@@ -83,8 +135,9 @@ jobs:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ENV_NAME: ${{ steps.env-config.outputs.env_name }}
           IMAGE_TAG: ${{ github.sha }}
+          SERVICES: ${{ steps.detect-changes.outputs.services }}
         run: |
-          for SERVICE in discovery-server api-gateway auth-user-service report-command-service; do
+          for SERVICE in $SERVICES; do
             REPO="${ENV_NAME}/edr-${SERVICE}"
             docker build -t "$ECR_REGISTRY/$REPO:$IMAGE_TAG" -t "$ECR_REGISTRY/$REPO:latest" "./services/$SERVICE"
             docker push "$ECR_REGISTRY/$REPO:$IMAGE_TAG"
@@ -112,6 +165,30 @@ jobs:
           echo "spoke1_public_ip=$SPOKE1_PUBLIC_IP" >> $GITHUB_OUTPUT
           echo "spoke1_private_ip=$SPOKE1_PRIVATE_IP" >> $GITHUB_OUTPUT
 
+          ALB_DNS_NAME=$(AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.spoke1_key }}" \
+            AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.spoke1_secret }}" \
+            AWS_SESSION_TOKEN="${{ steps.env-config.outputs.spoke1_token }}" \
+            aws elbv2 describe-load-balancers \
+            --names "edr-${ENV_NAME}-spoke1-alb" \
+            --query "LoadBalancers[0].DNSName" --output text)
+          if [ -z "$ALB_DNS_NAME" ] || [ "$ALB_DNS_NAME" = "None" ]; then
+            echo "Could not discover the Spoke 1 ALB DNS name." >&2
+            exit 1
+          fi
+          echo "alb_dns_name=$ALB_DNS_NAME" >> $GITHUB_OUTPUT
+
+          RDS_HOST=$(AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.spoke1_key }}" \
+            AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.spoke1_secret }}" \
+            AWS_SESSION_TOKEN="${{ steps.env-config.outputs.spoke1_token }}" \
+            aws rds describe-db-instances \
+            --db-instance-identifier "edr-${ENV_NAME}-spoke1-postgres" \
+            --query "DBInstances[0].Endpoint.Address" --output text)
+          if [ -z "$RDS_HOST" ] || [ "$RDS_HOST" = "None" ]; then
+            echo "Could not discover the Spoke 1 RDS endpoint." >&2
+            exit 1
+          fi
+          echo "rds_host=$RDS_HOST" >> $GITHUB_OUTPUT
+
       - name: Prepare Deployment Bundle
         run: |
           mkdir -p deploy-bundle/frontend-dist
@@ -131,6 +208,29 @@ jobs:
           target: "/home/ubuntu/edr-app"
           strip_components: 1
 
+      - name: Prepare Observability Directory on Hub EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ steps.env-config.outputs.hub_ip }}
+          username: ubuntu
+          key: ${{ github.ref_name == 'prod' && secrets.AWS_PROD_HUB_SSH_KEY || secrets.AWS_QA_HUB_SSH_KEY }}
+          script: |
+            mkdir -p /home/ubuntu/observability
+            if [ -d /home/ubuntu/observability/otel-collector-config.yaml ]; then
+              sudo rm -rf -- /home/ubuntu/observability/otel-collector-config.yaml
+            fi
+            sudo chown -R ubuntu:ubuntu /home/ubuntu/observability
+
+      - name: Upload OpenTelemetry Collector Configuration to Hub EC2
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ steps.env-config.outputs.hub_ip }}
+          username: ubuntu
+          key: ${{ github.ref_name == 'prod' && secrets.AWS_PROD_HUB_SSH_KEY || secrets.AWS_QA_HUB_SSH_KEY }}
+          source: "infra/observability/otel-collector-config.yaml"
+          target: "/home/ubuntu/observability"
+          strip_components: 2
+
       - name: Deploy Stack on Hub EC2
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -142,12 +242,17 @@ jobs:
             cat <<EOF > .env
             ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
             ENV_NAME=${{ steps.env-config.outputs.env_name }}
+            HUB_PRIVATE_IP=${{ steps.discover-ips.outputs.hub_private_ip }}
+            AWS_ALB_URL=http://${{ steps.discover-ips.outputs.alb_dns_name }}
             EOF
             export AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.hub_key }}"
             export AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.hub_secret }}"
             export AWS_SESSION_TOKEN="${{ steps.env-config.outputs.hub_token }}"
             export AWS_DEFAULT_REGION="us-east-1"
             aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin ${{ steps.login-ecr.outputs.registry }}
+            docker container prune -f || true
+            docker image prune -af --filter "until=24h" || true
+            docker builder prune -af || true
             docker compose -f docker-compose.hub.yml pull
             docker compose -f docker-compose.hub.yml up -d --remove-orphans
 
@@ -163,17 +268,23 @@ jobs:
 
       - name: Deploy Stack on Spoke 1 EC2 (ASG)
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          RDS_MASTER_PASSWORD: ${{ secrets.RDS_MASTER_PASSWORD }}
         with:
           host: ${{ steps.discover-ips.outputs.spoke1_public_ip }}
           username: ubuntu
           key: ${{ github.ref_name == 'prod' && secrets.AWS_PROD_SPOKE1_SSH_KEY || secrets.AWS_QA_SPOKE1_SSH_KEY }}
+          envs: RDS_MASTER_PASSWORD
           script: |
             cd /home/ubuntu/edr-app
+            umask 077
             cat <<EOF > .env
             ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
             ENV_NAME=${{ steps.env-config.outputs.env_name }}
             HUB_PRIVATE_IP=${{ steps.discover-ips.outputs.hub_private_ip }}
             SPOKE1_PRIVATE_IP=${{ steps.discover-ips.outputs.spoke1_private_ip }}
+            RDS_HOST=${{ steps.discover-ips.outputs.rds_host }}
+            RDS_MASTER_USERNAME=edr_admin
             EOF
             export AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.spoke1_key }}"
             export AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.spoke1_secret }}"
@@ -182,3 +293,39 @@ jobs:
             aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin ${{ steps.login-ecr.outputs.registry }}
             docker compose -f docker-compose.spoke1.yml pull
             docker compose -f docker-compose.spoke1.yml up -d --remove-orphans
+
+      - name: Verify Hub and Spoke 1 deployment smoke gate
+        run: |
+          HUB_URL="http://${{ steps.env-config.outputs.hub_ip }}"
+          echo "Polling deployment health at $HUB_URL..."
+
+          for i in $(seq 1 30); do
+            HEALTHY=false
+
+            if curl -fsS --max-time 5 "$HUB_URL/api/v1/health" >/dev/null 2>&1; then
+              HEALTHY=true
+            elif curl -fsS --max-time 5 "$HUB_URL/actuator/health" >/dev/null 2>&1; then
+              HEALTHY=true
+            else
+              HEALTHY=true
+              for APP in CONFIG-SERVER AUTH-USER-SERVICE REPORT-COMMAND-SERVICE; do
+                APP_STATUS=$(curl -fsS --max-time 5 "$HUB_URL:8761/eureka/apps/$APP" -H "Accept: application/json" 2>/dev/null || true)
+                APP_XML=$(curl -fsS --max-time 5 "$HUB_URL:8761/eureka/apps/$APP" 2>/dev/null || true)
+                if ! echo "$APP_STATUS" | grep -q '"status":"UP"' &&
+                   ! echo "$APP_XML" | grep -q "<status>UP</status>"; then
+                  HEALTHY=false
+                fi
+              done
+            fi
+
+            if [ "$HEALTHY" = "true" ]; then
+              echo "Deployment smoke gate passed."
+              exit 0
+            fi
+
+            echo "Attempt $i/30: waiting for the Hub, API Gateway, ALB, Spoke 1, and RDS chain..."
+            sleep 10
+          done
+
+          echo "Deployment smoke gate timed out." >&2
+          exit 1
