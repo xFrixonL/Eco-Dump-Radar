@@ -64,11 +64,6 @@ resource "aws_route" "spoke1_internet" {
   gateway_id             = aws_internet_gateway.spoke1.id
 }
 
-import {
-  to = aws_route.spoke1_internet
-  id = "${aws_route_table.spoke1.id}_0.0.0.0/0"
-}
-
 resource "aws_route_table_association" "spoke1_a" {
   provider       = aws.spoke1
   subnet_id      = aws_subnet.spoke1_a.id
@@ -283,6 +278,10 @@ resource "aws_launch_template" "spoke1_worker_lt" {
 
   vpc_security_group_ids = [aws_security_group.spoke1_workloads_sg.id]
 
+  iam_instance_profile {
+    name = aws_iam_instance_profile.spoke1_media_access.name
+  }
+
   user_data = base64encode(<<-EOF
               #!/bin/bash
               apt-get update -y
@@ -316,6 +315,14 @@ resource "aws_autoscaling_group" "spoke1_asg" {
     version = "$Latest"
   }
 
+  instance_refresh {
+    strategy = "Rolling"
+    preferences {
+      min_healthy_percentage = 50
+      skip_matching          = true
+    }
+  }
+
   tag {
     key                 = "Name"
     value               = "edr-${var.environment}-spoke1-asg-node"
@@ -345,7 +352,7 @@ resource "aws_security_group" "spoke1_alb_sg" {
 
   egress {
     from_port   = 8081
-    to_port     = 8082
+    to_port     = 8083
     protocol    = "tcp"
     cidr_blocks = [var.spoke1_vpc_cidr]
   }
@@ -409,6 +416,26 @@ resource "aws_lb_target_group" "report_command_service" {
   }
 }
 
+resource "aws_lb_target_group" "media_storage_service" {
+  provider    = aws.spoke1
+  name        = "edr-${var.environment}-media"
+  port        = 8083
+  protocol    = "HTTP"
+  target_type = "instance"
+  vpc_id      = aws_vpc.spoke1.id
+
+  health_check {
+    enabled             = true
+    path                = "/actuator/health"
+    protocol            = "HTTP"
+    matcher             = "200"
+    interval            = 30
+    timeout             = 5
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+  }
+}
+
 resource "aws_lb_listener" "spoke1_http" {
   provider          = aws.spoke1
   load_balancer_arn = aws_lb.spoke1.arn
@@ -438,6 +465,23 @@ resource "aws_lb_listener_rule" "auth_user_service" {
   }
 }
 
+resource "aws_lb_listener_rule" "media_storage_service" {
+  provider     = aws.spoke1
+  listener_arn = aws_lb_listener.spoke1_http.arn
+  priority     = 20
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.media_storage_service.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/api/v1/media", "/api/v1/media/*"]
+    }
+  }
+}
+
 resource "aws_autoscaling_attachment" "auth_user_service" {
   provider               = aws.spoke1
   autoscaling_group_name = aws_autoscaling_group.spoke1_asg.name
@@ -448,6 +492,12 @@ resource "aws_autoscaling_attachment" "report_command_service" {
   provider               = aws.spoke1
   autoscaling_group_name = aws_autoscaling_group.spoke1_asg.name
   lb_target_group_arn    = aws_lb_target_group.report_command_service.arn
+}
+
+resource "aws_autoscaling_attachment" "media_storage_service" {
+  provider               = aws.spoke1
+  autoscaling_group_name = aws_autoscaling_group.spoke1_asg.name
+  lb_target_group_arn    = aws_lb_target_group.media_storage_service.arn
 }
 
 resource "aws_security_group" "rds_sg" {

@@ -36,3 +36,13 @@ output "alb_dns_name" {
   description = "DNS name for the internal Spoke 1 Application Load Balancer"
   value       = aws_lb.spoke1.dns_name
 }
+
+output "media_bucket_name" {
+  description = "Spoke 1 S3 bucket for uploaded media"
+  value       = aws_s3_bucket.media.id
+}
+
+output "media_metadata_table_name" {
+  description = "DynamoDB table for uploaded media metadata"
+  value       = aws_dynamodb_table.media_metadata.name
+}
