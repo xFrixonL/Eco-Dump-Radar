@@ -2,6 +2,8 @@ server:
   port: 9000
 
 spring:
+  config:
+    import: "optional:configserver:${CONFIG_SERVER_URI:http://localhost:8888}"
   application:
     name: api-gateway
   cloud:
@@ -20,11 +22,11 @@ spring:
             allowedHeaders: "*"
       routes:
         - id: auth-user-service
-          uri: lb://AUTH-USER-SERVICE
+          uri: "${AWS_ALB_URL:lb://auth-user-service}"
           predicates:
             - Path=/api/v1/auth/**, /api/v1/users/**
         - id: report-command-service
-          uri: lb://REPORT-COMMAND-SERVICE
+          uri: "${AWS_ALB_URL:lb://report-command-service}"
           predicates:
             - Path=/api/v1/reports/**
 
@@ -39,4 +41,28 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,gateway
+        include: health,info,gateway,prometheus
+  endpoint:
+    prometheus:
+      enabled: true
+  tracing:
+    sampling:
+      probability: 1.0
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  otlp:
+    metrics:
+      export:
+        url: "${OTEL_EXPORTER_OTLP_ENDPOINT:http://otel-collector:4318}/v1/metrics"
+        step: 30s
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [${spring.application.name:},%X{trace_id:-},%X{span_id:-}] %logger{36} - %msg%n"
+
+sentry:
+  dsn: "${SENTRY_DSN:}"
+  traces-sample-rate: 1.0
+  send-default-pii: false

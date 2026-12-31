@@ -1,5 +1,7 @@
 package com.ecodumpradar.auth.functional;
 
+import com.ecodumpradar.security.jwt.JwtService;
+import com.ecodumpradar.security.SystemRole;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -9,6 +11,10 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -26,6 +32,9 @@ class AuthFunctionalTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private JwtService jwtService;
 
     @MockitoBean
     private RabbitTemplate rabbitTemplate;
@@ -61,5 +70,33 @@ class AuthFunctionalTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.email").value("func@ecodumpradar.com"));
+    }
+
+    @Test
+    void elevatedRolesRequireSuperAdminAuthorization() throws Exception {
+        String elevatedRegistration = """
+                {
+                  "fullName": "Municipal Admin",
+                  "email": "municipal-admin@ecodumpradar.com",
+                  "password": "Password123!",
+                  "role": "MUNICIPAL_ADMIN"
+                }
+                """;
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(elevatedRegistration))
+                .andExpect(status().isForbidden());
+
+        String token = jwtService.generateToken(
+                UUID.randomUUID().toString(),
+                List.of(SystemRole.SUPER_ADMIN),
+                Map.of("email", "superadmin@ecodumpradar.com")
+        );
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(elevatedRegistration))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.role").value("MUNICIPAL_ADMIN"));
     }
 }

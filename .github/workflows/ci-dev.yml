@@ -7,6 +7,28 @@ on:
     branches: [dev, qa, prod]
 
 jobs:
+  terraform-static-validation:
+    name: Terraform Static Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive infra/terraform
+
+      - name: Initialize and validate QA
+        run: terraform -chdir=infra/terraform/environments/qa init -backend=false && terraform -chdir=infra/terraform/environments/qa validate
+
+      - name: Initialize and validate prod
+        run: terraform -chdir=infra/terraform/environments/prod init -backend=false && terraform -chdir=infra/terraform/environments/prod validate
+
   unit-and-functional-tests:
     name: 1. Unit & Functional Tests + Build
     runs-on: ubuntu-latest
@@ -19,6 +41,9 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
+
+      - name: Set up Gradle Build Cache
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -64,18 +89,24 @@ jobs:
 
       - name: Wait for API Gateway & Eureka Service Discovery
         run: |
-          echo "Polling Eureka until AUTH-USER-SERVICE and REPORT-COMMAND-SERVICE are UP..."
+          echo "Polling Eureka until CONFIG-SERVER, AUTH-USER-SERVICE, and REPORT-COMMAND-SERVICE are UP..."
           for i in $(seq 1 30); do
-            APPS=$(curl -sf http://localhost:8761/eureka/apps || true)
-            if echo "$APPS" | grep -q "AUTH-USER-SERVICE" && echo "$APPS" | grep -q "REPORT-COMMAND-SERVICE"; then
-              echo "Both microservices registered in Eureka! Waiting 15s for Gateway route cache refresh..."
+            ALL_UP=true
+            for APP in CONFIG-SERVER AUTH-USER-SERVICE REPORT-COMMAND-SERVICE; do
+              APP_STATUS=$(curl -sf -H "Accept: application/json" "http://localhost:8761/eureka/apps/$APP" || true)
+              if ! echo "$APP_STATUS" | grep -q '"status":"UP"' && ! curl -sf "http://localhost:8761/eureka/apps/$APP" | grep -q "<status>UP</status>"; then
+                ALL_UP=false
+              fi
+            done
+            if [ "$ALL_UP" = "true" ]; then
+              echo "Config server and microservices are registered as UP. Waiting 15s for Gateway route cache refresh..."
               sleep 15
               exit 0
             fi
-            echo "Attempt $i/30: waiting for microservices to register..."
+            echo "Attempt $i/30: waiting for required services to register as UP..."
             sleep 5
           done
-          echo "Timeout waiting for Eureka registration"
+          echo "Timeout waiting for required Eureka registrations"
           docker compose -f docker-compose.ci.yml logs
           exit 1
 
