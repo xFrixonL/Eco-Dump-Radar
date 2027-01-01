@@ -39,7 +39,7 @@ output "alb_dns_name" {
 
 output "media_bucket_name" {
   description = "Spoke 1 S3 bucket for uploaded media"
-  value       = aws_s3_bucket.media.id
+  value       = data.aws_s3_bucket.media.id
 }
 
 output "media_metadata_table_name" {
