@@ -4,9 +4,9 @@ import com.ecodumpradar.auth.dto.AuthResponse;
 import com.ecodumpradar.auth.dto.LoginRequest;
 import com.ecodumpradar.auth.dto.RegisterRequest;
 import com.ecodumpradar.auth.model.UserAccount;
-import com.ecodumpradar.auth.model.Role;
 import com.ecodumpradar.auth.repository.UserAccountRepository;
 import com.ecodumpradar.auth.service.impl.AuthServiceImpl;
+import com.ecodumpradar.security.SystemRole;
 import com.ecodumpradar.security.jwt.JwtService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,7 +15,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.access.AccessDeniedException;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -46,7 +49,7 @@ class AuthServiceImplTest {
 
     @Test
     void registerShouldPersistUserGenerateJwtAndPublishEvent() {
-        RegisterRequest req = new RegisterRequest("Frixon Luna", "frixon@test.com", "Password123!", Role.CITIZEN);
+        RegisterRequest req = new RegisterRequest("Frixon Luna", "frixon@test.com", "Password123!", SystemRole.CITIZEN);
         when(userRepository.existsByEmail("frixon@test.com")).thenReturn(false);
         when(passwordEncoder.encode("Password123!")).thenReturn("hashed_secret");
         when(userRepository.save(any(UserAccount.class))).thenAnswer(inv -> {
@@ -58,9 +61,58 @@ class AuthServiceImplTest {
         AuthResponse response = authService.register(req);
 
         assertEquals("frixon@test.com", response.email());
-        assertEquals(Role.CITIZEN, response.role());
+        assertEquals(SystemRole.CITIZEN, response.role());
         assertTrue(jwtService.isTokenValid(response.accessToken()));
         verify(rabbitTemplate, times(1)).convertAndSend(anyString(), eq("user.registered"), any(Object.class));
+    }
+
+    @Test
+    void registerShouldDefaultMissingRoleToCitizen() {
+        RegisterRequest request = new RegisterRequest("Default User", "default@test.com", "Password123!", null);
+        when(userRepository.existsByEmail(request.email())).thenReturn(false);
+        when(passwordEncoder.encode(request.password())).thenReturn("hashed_secret");
+        when(userRepository.save(any(UserAccount.class))).thenAnswer(invocation -> {
+            UserAccount user = invocation.getArgument(0);
+            user.setId(UUID.randomUUID());
+            return user;
+        });
+
+        AuthResponse response = authService.register(request);
+
+        assertEquals(SystemRole.CITIZEN, response.role());
+        assertEquals(List.of(SystemRole.CITIZEN), jwtService.extractRoles(response.accessToken()).stream().toList());
+    }
+
+    @Test
+    void registerShouldRejectElevatedRoleWithoutSuperAdminToken() {
+        RegisterRequest request = new RegisterRequest(
+                "Operator User", "operator@test.com", "Password123!", SystemRole.FIELD_OPERATOR);
+        when(userRepository.existsByEmail(request.email())).thenReturn(false);
+
+        assertThrows(AccessDeniedException.class, () -> authService.register(request));
+        verify(userRepository, never()).save(any(UserAccount.class));
+    }
+
+    @Test
+    void superAdminShouldBeAbleToRegisterElevatedRoles() {
+        RegisterRequest request = new RegisterRequest(
+                "Municipal Admin", "admin@test.com", "Password123!", SystemRole.MUNICIPAL_ADMIN);
+        String superAdminToken = jwtService.generateToken(
+                UUID.randomUUID().toString(),
+                List.of(SystemRole.SUPER_ADMIN),
+                Map.of("email", "root@test.com")
+        );
+        when(userRepository.existsByEmail(request.email())).thenReturn(false);
+        when(passwordEncoder.encode(request.password())).thenReturn("hashed_secret");
+        when(userRepository.save(any(UserAccount.class))).thenAnswer(invocation -> {
+            UserAccount user = invocation.getArgument(0);
+            user.setId(UUID.randomUUID());
+            return user;
+        });
+
+        AuthResponse response = authService.register(request, "Bearer " + superAdminToken);
+
+        assertEquals(SystemRole.MUNICIPAL_ADMIN, response.role());
     }
 
     @Test
@@ -69,7 +121,7 @@ class AuthServiceImplTest {
                 .id(UUID.randomUUID())
                 .email("frixon@test.com")
                 .passwordHash("hashed_secret")
-                .role(Role.CITIZEN)
+                .role(SystemRole.CITIZEN)
                 .active(true)
                 .build();
 
