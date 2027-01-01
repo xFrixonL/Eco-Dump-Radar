@@ -29,6 +29,10 @@ spring:
           uri: "${AWS_ALB_URL:lb://report-command-service}"
           predicates:
             - Path=/api/v1/reports/**
+        - id: media-storage-service
+          uri: "${AWS_ALB_URL:lb://media-storage-service}"
+          predicates:
+            - Path=/api/v1/media/**
 
 eureka:
   client:

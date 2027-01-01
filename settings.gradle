@@ -15,5 +15,6 @@ include(
     'services:api-gateway',
     'services:auth-user-service',
     'services:report-command-service',
+    'services:media-storage-service',
     'services:config-server'
 )

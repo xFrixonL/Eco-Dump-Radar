@@ -122,5 +122,30 @@ services:
       rabbitmq:
         condition: service_healthy
 
+  media-storage-service:
+    image: ${ECR_REGISTRY}/${ENV_NAME}/edr-media-storage-service:latest
+    container_name: edr-media-storage-service
+    restart: always
+    ports:
+      - "8083:8083"
+    environment:
+      AWS_REGION: "${AWS_REGION:-us-east-1}"
+      MEDIA_BUCKET: "${MEDIA_BUCKET:?MEDIA_BUCKET must be set}"
+      MEDIA_METADATA_TABLE: "${MEDIA_METADATA_TABLE:-edr-${ENV_NAME:-qa}-media-metadata}"
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "http://${HUB_PRIVATE_IP}:8761/eureka/"
+      SPRING_CONFIG_IMPORT: "optional:configserver:http://${HUB_PRIVATE_IP}:8888"
+      SPRING_PROFILES_ACTIVE: ${ENV_NAME:-qa}
+      CONFIG_SERVER_URI: "http://${HUB_PRIVATE_IP}:8888"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://${HUB_PRIVATE_IP}:4318"
+      MANAGEMENT_OTLP_METRICS_EXPORT_URL: "http://${HUB_PRIVATE_IP}:4318/v1/metrics"
+      SENTRY_DSN: "${SENTRY_DSN:-}"
+    command:
+      - "--eureka.client.service-url.defaultZone=http://${HUB_PRIVATE_IP}:8761/eureka/"
+      - "--eureka.instance.prefer-ip-address=true"
+      - "--eureka.instance.ip-address=${SPOKE1_PRIVATE_IP}"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
 volumes:
   n8n_data:
