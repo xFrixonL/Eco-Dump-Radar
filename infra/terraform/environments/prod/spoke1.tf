@@ -279,7 +279,7 @@ resource "aws_launch_template" "spoke1_worker_lt" {
   vpc_security_group_ids = [aws_security_group.spoke1_workloads_sg.id]
 
   iam_instance_profile {
-    name = aws_iam_instance_profile.spoke1_media_access.name
+    name = data.aws_iam_instance_profile.lab_instance_profile.name
   }
 
   user_data = base64encode(<<-EOF
