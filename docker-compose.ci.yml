@@ -161,3 +161,25 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+
+  media-storage-service:
+    build: ./services/media-storage-service
+    ports:
+      - "8083:8083"
+    environment:
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      MEDIA_BUCKET: edr-local-media
+      MEDIA_METADATA_TABLE: edr-local-media-metadata
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "http://discovery-server:8761/eureka/"
+      SPRING_CONFIG_IMPORT: "optional:configserver:http://config-server:8888"
+      CONFIG_SERVER_URI: "http://config-server:8888"
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy

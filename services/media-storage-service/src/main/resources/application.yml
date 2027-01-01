@@ -1,0 +1,78 @@
+server:
+  port: 8083
+
+spring:
+  config:
+    import: "optional:configserver:${CONFIG_SERVER_URI:http://localhost:8888}"
+  application:
+    name: media-storage-service
+  threads:
+    virtual:
+      enabled: true
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URI:http://localhost:8761/eureka/}
+  instance:
+    prefer-ip-address: true
+
+security:
+  jwt:
+    secret: ${JWT_SECRET:EcoDumpRadarSuperSecretKeyForJwtSigning2026MustBeLongEnough}
+    expiration-ms: 86400000
+
+aws:
+  region: ${AWS_REGION:us-east-1}
+
+media:
+  bucket: ${MEDIA_BUCKET:edr-local-media}
+  metadata-table: ${MEDIA_METADATA_TABLE:edr-media-metadata}
+  presign-duration: ${MEDIA_PRESIGN_DURATION:15m}
+
+resilience4j:
+  timelimiter:
+    instances:
+      syncExternalApi:
+        timeoutDuration: 4s
+        cancelRunningFuture: true
+  circuitbreaker:
+    instances:
+      syncExternalApi:
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+  retry:
+    instances:
+      syncExternalApi:
+        maxAttempts: 3
+        waitDuration: 250ms
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    prometheus:
+      enabled: true
+  tracing:
+    sampling:
+      probability: 1.0
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  otlp:
+    metrics:
+      export:
+        url: "${OTEL_EXPORTER_OTLP_ENDPOINT:http://otel-collector:4318}/v1/metrics"
+        step: 30s
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [${spring.application.name:},%X{trace_id:-},%X{span_id:-}] %logger{36} - %msg%n"
+
+sentry:
+  dsn: "${SENTRY_DSN:}"
+  traces-sample-rate: 1.0
+  send-default-pii: false

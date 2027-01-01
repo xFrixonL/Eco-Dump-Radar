@@ -64,11 +64,6 @@ resource "aws_route" "hub_public_internet" {
   gateway_id             = aws_internet_gateway.hub.id
 }
 
-import {
-  to = aws_route.hub_public_internet
-  id = "${aws_route_table.hub_public.id}_0.0.0.0/0"
-}
-
 resource "aws_route_table_association" "hub_a" {
   provider       = aws.hub
   subnet_id      = aws_subnet.hub_public_a.id
@@ -168,13 +163,14 @@ resource "aws_security_group" "hub_core_sg" {
   }
 }
 
-# 3. ECR Repositories for Sprint 1 Docker Images
+# 3. ECR repositories for service Docker images
 locals {
   ecr_services = [
     "edr-discovery-server",
     "edr-api-gateway",
     "edr-auth-user-service",
     "edr-report-command-service",
+    "edr-media-storage-service",
     "edr-config-server"
   ]
 }

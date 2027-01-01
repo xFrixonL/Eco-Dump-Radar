@@ -32,7 +32,7 @@ jobs:
         id: detect-changes
         shell: bash
         run: |
-          ALL_SERVICES="discovery-server api-gateway auth-user-service report-command-service config-server"
+          ALL_SERVICES="discovery-server api-gateway auth-user-service report-command-service media-storage-service config-server"
 
           if ! git rev-parse HEAD~1 >/dev/null 2>&1; then
             SERVICES="$ALL_SERVICES"
@@ -165,6 +165,12 @@ jobs:
           echo "spoke1_public_ip=$SPOKE1_PUBLIC_IP" >> $GITHUB_OUTPUT
           echo "spoke1_private_ip=$SPOKE1_PRIVATE_IP" >> $GITHUB_OUTPUT
 
+          SPOKE1_ACCOUNT_ID=$(AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.spoke1_key }}" \
+            AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.spoke1_secret }}" \
+            AWS_SESSION_TOKEN="${{ steps.env-config.outputs.spoke1_token }}" \
+            aws sts get-caller-identity --query Account --output text)
+          echo "spoke1_account_id=$SPOKE1_ACCOUNT_ID" >> $GITHUB_OUTPUT
+
           ALB_DNS_NAME=$(AWS_ACCESS_KEY_ID="${{ steps.env-config.outputs.spoke1_key }}" \
             AWS_SECRET_ACCESS_KEY="${{ steps.env-config.outputs.spoke1_secret }}" \
             AWS_SESSION_TOKEN="${{ steps.env-config.outputs.spoke1_token }}" \
@@ -283,6 +289,8 @@ jobs:
             ENV_NAME=${{ steps.env-config.outputs.env_name }}
             HUB_PRIVATE_IP=${{ steps.discover-ips.outputs.hub_private_ip }}
             SPOKE1_PRIVATE_IP=${{ steps.discover-ips.outputs.spoke1_private_ip }}
+            MEDIA_BUCKET=edr-${{ steps.env-config.outputs.env_name }}-${{ steps.discover-ips.outputs.spoke1_account_id }}-media
+            MEDIA_METADATA_TABLE=edr-${{ steps.env-config.outputs.env_name }}-media-metadata
             RDS_HOST=${{ steps.discover-ips.outputs.rds_host }}
             RDS_MASTER_USERNAME=edr_admin
             EOF
@@ -308,7 +316,7 @@ jobs:
               HEALTHY=true
             else
               HEALTHY=true
-              for APP in CONFIG-SERVER AUTH-USER-SERVICE REPORT-COMMAND-SERVICE; do
+              for APP in CONFIG-SERVER AUTH-USER-SERVICE REPORT-COMMAND-SERVICE MEDIA-STORAGE-SERVICE; do
                 APP_STATUS=$(curl -fsS --max-time 5 "$HUB_URL:8761/eureka/apps/$APP" -H "Accept: application/json" 2>/dev/null || true)
                 APP_XML=$(curl -fsS --max-time 5 "$HUB_URL:8761/eureka/apps/$APP" 2>/dev/null || true)
                 if ! echo "$APP_STATUS" | grep -q '"status":"UP"' &&
